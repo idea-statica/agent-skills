@@ -44,6 +44,9 @@ StatiCa APIs will arrive in the same plugin with its updates.
   service runs. In a chat on claude.ai or in the Claude apps, Claude can write the scripts but
   cannot run them against the service, because code there runs in a cloud sandbox; run them
   yourself.
+- **Git for Windows** ([download](https://git-scm.com/downloads/win)) for Claude Code. Claude
+  Code uses Git to add a marketplace from GitHub, so without it the first install command
+  fails.
 
 ## 1. Start the Connection REST API service
 
@@ -80,6 +83,10 @@ Or run the same from a terminal such as PowerShell:
 claude plugin marketplace add idea-statica/agent-skills
 claude plugin install ideastatica@ideastatica-skills
 ```
+
+If the first command fails with `Command 'git' not found`, install
+[Git for Windows](https://git-scm.com/downloads/win), open a new terminal, start Claude Code
+again and repeat both commands.
 
 To receive updates automatically, open `/plugin`, go to **Marketplaces**, select
 `ideastatica-skills` and turn on auto-update. Without it, update from a terminal with

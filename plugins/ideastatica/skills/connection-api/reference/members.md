@@ -306,5 +306,5 @@ application, not a property of any one operation or field.
   set of material types and their request shapes.
 - **Load effects** — `io-shapes.md` §LoadEffect carries the whole contract: `ConLoadEffect` /
   `memberLoadings` / `sectionLoad` shapes, absolute values (`"isPercentage": false` on write,
-  `?isPercentage=false` on read; forces in N, moments in N·m), the per-member validation rules,
-  and what a GET does and does not echo back.
+  a GET without `isPercentage` on read; forces in N, moments in N·m), the per-member validation
+  rules, and what a write answers.

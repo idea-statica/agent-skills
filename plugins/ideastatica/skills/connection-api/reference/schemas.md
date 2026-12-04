@@ -73,7 +73,7 @@ string representing `CheckResultsData`.
 | `id` | int | |
 | `name` | string | |
 | `active` | bool | included in calculation |
-| `isPercentage` | bool | send `false` (`io-shapes.md` § LoadEffect) |
+| `isPercentage` | bool | `false` = forces, `true` = fractions of the plastic resistance (`io-shapes.md` § LoadEffect) |
 | `memberLoadings` | `ConLoadEffectMemberLoad[]` | per-member internal forces |
 
 Each member loading references a member and carries a section load with components
@@ -85,16 +85,14 @@ position (member begin/end). Inspect the live schema for exact nested field name
 | Field | Type | Notes |
 |---|---|---|
 | `loadsInEquilibrium` | bool | |
-| `loadsInPercentage` | bool | send `false` (`io-shapes.md` § LoadEffect) |
+| `loadsInPercentage` | bool | the desktop's input mode; REST follows `isPercentage` (`io-shapes.md` § LoadEffect) |
 
 Send both flags on every `set-load-settings` call (`io-shapes.md` § DTO: ConLoadSettings).
 
 ## Errors — ProblemDetails (RFC 7807)
-Error bodies follow the ProblemDetails shape below. **Parse by status code, not by media type**:
-404, 409, 422 and 500 come as `application/problem+json`; 400 and 401 as `application/json`
-(400 with an `errors` map from model binding). 415 usually has no body (`projects/open`, the
-load-effects POST, calculate, `import-iom-file`); `POST /api/5/projects` answers 415 with a
-ProblemDetails body.
+Every error answers a ProblemDetails body as `application/problem+json` — 400 (with an `errors`
+map from model binding), 401, 404 (an unknown route included), 405, 409, 415, 422, 500 and 501 alike.
+Read `detail` for the sentence; a 400 names the offending fields under `errors`.
 | Field | Type |
 |---|---|
 | `status` | int (HTTP status) |
@@ -107,8 +105,11 @@ ProblemDetails body.
 | 400 | Model binding: a malformed body or a missing required property — the `errors` map names it |
 | 404 | Project / connection not found (or project not open in this client session) |
 | 409 | An operation id of another kind; a `calculate-async` while a job runs (`endpoints.md` § Calculation) |
+| 405 | Method not allowed on the route |
+| 415 | Unsupported media type |
 | 422 | Validation failed |
 | 500 | Internal server error |
+| 501 | Not implemented for this input (e.g. a conversion target, an anchor material `grids.md` names) |
 | 502 / 504 | Downstream service error / timeout |
 
 ## Enums

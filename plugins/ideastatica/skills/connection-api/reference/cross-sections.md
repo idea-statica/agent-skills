@@ -27,8 +27,9 @@ PUT  /api/5/…/materials/cross-sections/parametric/{cssId}     update dimension
 ```
 
 `GET .../parametric/shapes` is the cheapest liveness check for this family — 200 with the shape
-list. **A 404 means you are on v4** (or on a service without v5); it does not mean the path is
-wrong. Check the version before anything else: `GET /api/5/clients/idea-service-version`
+list. **A 404 without a `detail` means you are on v4** (or on a service without v5); one whose detail
+says *"Client '…' does not have project '…'"* means the project id is closed, unknown or another
+client's. Check the version before anything else: `GET /api/5/clients/idea-service-version`
 answering while the `/api/4` one also answers tells you both versions are served.
 
 ## The one trap: no POST returns geometry
@@ -66,7 +67,9 @@ The body is the detail GET's `definition` (its `$type` may stay or be left out):
 
 - **The id stays, so every member using it follows.**
 - **Send both mirror flags** — a flag left out is set to `false`. `mirrorY` flips the outline
-  about the section's y axis (its z coordinates change sign), `mirrorZ` about z.
+  about the section's y axis (its z coordinates change sign), `mirrorZ` about z. `mirrorY` acts on
+  angles and T sections, `mirrorZ` on angles and channels, as in the desktop; on other shapes the
+  flag is stored and echoed but the outline stays the same.
 - **`materialName` must name a steel already in the project**, as `GET .../materials/steel`
   lists it or as the detail GET stores it (`S 355~<suffix>` for an edited grade). After
   `change-code` the stored name is still the source steel: set a steel the project now holds
@@ -79,7 +82,8 @@ The body is the detail GET's `definition` (its `$type` may stay or be left out):
 - **Wrong kind or id:** a parametric or custom section is **409** *"Cross-section '3' is a
   parametric section; this endpoint replaces only library sections."*; the parametric PUT on a
   library section answers the mirror-image 409. An unknown id is **404**. A rejected PUT changes
-  nothing and adds nothing.
+  no section and adds none, but unless it was refused for a missing field it still empties every
+  connection's stored results.
 - A cross-section is shared by the connections, so the change empties the results of every connection (`io-shapes.md` §
   POST …/connections/results) — calculate again.
 
@@ -172,15 +176,20 @@ An unknown dimension name is refused and the message lists the real ones:
 ```
 
 **Every number dimension is range-checked**: lengths, thicknesses and cold-formed radii and lips
-1 mm – 20 m, rolled-section radii, box spacings and the `Distance` of `CF2Co` / `CF2Cpo` 0 or
-more. **Angles are in radians**, each within its shape's own range: the flange taper `fTaper`
-(`RolledIPar`, `RolledUPar`) 0 or more and below π/2 (π/2 itself is 422 *"Height of
-cross-section is to small."*); `Lip2Angle` (`CFCp`, `CF2Cpo`) 0 to π/2 (90°), both ends
+1 mm – 20 m (the `SteelTubeShape` wall `t` from 0.5 mm, the `SteelCircle` diameter `D` from
+6 mm); rolled I/U/L radii, box spacings and the `Distance` of `CF2Co` / `CF2Cpo` 0 or more
+(`RolledRhsPar` `InnRadius` and `BoxTriangle` `wD` from 1 mm). **Angles are in radians**, each within its shape's own range: the flange taper `fTaper`
+(`RolledIPar`, `RolledUPar`) 0 or more and only as steep as the section's height allows (at the
+template defaults about 1.35 rad on `RolledIPar`, 0.23 rad on `RolledUPar`; beyond that 422
+*"Height of cross-section is to small."*, above π/2 *"Flange taper is greater than 90 °."*); `Lip2Angle` (`CFCp`, `CF2Cpo`) 0 to π/2 (90°), both ends
 allowed; the `CFLgen` `Angle` 0 or more and below π (180°); the `SteelCircle` `Alfa` above 0 and
 at most π/4 (45°) — a rounded `0.7854` is above it. These are the only angle dimensions; every
 other number is a length. A value outside is 422 naming the shape and, except for
 `SteelCircle` (*"Incorrect dimension !"*), the limit —
-*"The engine rejected the 'Iw' dimensions: Minimal allowable dimension is … [mm]"*. **An angle's
+*"The engine rejected the 'Iw' dimensions: Minimal allowable dimension is … [mm]"*. **The ranges are necessary, not
+sufficient:** the engine also checks dimensions against each other (a lip too short for its
+section, a taper the height cannot take, a tube diameter its wall does not fit) and counts
+(`CFRegPolygon` `Vertices` 3 or more), with messages that name no limit. **An angle's
 limit is stated in degrees** (*"…from 0 to 180 °"*, *"Flange taper is greater than 90 °."*)
 although the value is sent in radians.
 

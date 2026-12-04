@@ -80,11 +80,11 @@ Three independent axes: `placement`, `weld.type`, `weld.kind`. Semantics: `welds
 | field | edgeToSurface | edgeToEdge | base | unit | notes |
 |---|---|---|---|---|---|
 | `firstMemberOrPlate` | R | R | — | — | `{memberId + plateSubIndex}` \| `{plateId}` \| `{operationId + plateSubIndex}` |
-| `firstPlateEdgeIndex` (array<int>) | Y — send it | Y — send it | 1 | — | **S** if omitted, empty or `[0]` |
+| `firstPlateEdgeIndex` (array<int>) | R | R | 1 | — | omitted / empty / below 1 → **X** (422); `[0]` alone (plate → member) → Y; past the candidates → **I** |
 | `secondMemberOrPlate` | R | R | — | — | as above |
-| `secondPlateEdgeIndex` (int) | S — any value, the weld is the same | R | 1 | — | on `edgeToEdge`: `0` or out of range → X |
+| `secondPlateEdgeIndex` (int) | S — any value, the weld is the same | R | 1 | — | on `edgeToEdge`: omitted or `0` → **X** (422), out of range → **I** |
 | `weld.type` | Y | Y | — | — | six values, see below |
-| `weld.size` | Y | Y | — | m | `0` designs it |
+| `weld.size` | Y | Y | — | m | see § by `weld.type` |
 
 `plateSubIndex` in a member operand: base **0** — a member operand sent bare (`{memberId}`
 alone) is not the same as index 0; qualify every member operand (`operations.md`). In an
@@ -97,10 +97,11 @@ polygon segments — how to pick and verify them: `welds.md`.
 
 | field | filletFront / filletRear / doubleFillet | cjp | pjp | noWeld |
 |---|---|---|---|---|
-| `weld.size` | Y — `0` designs it | Y — `0` designs it | Y — `0` designs it | S |
+| `weld.size` | Y — `0` → **X** | Y — `0` designs it | Y — `0` → **X** | S |
 
-**`size: 0` is a request for the engine to CHOOSE a size, on every weld type; any non-zero
-value is stored verbatim.** Zero is not "no weld" and not "leave it unset" — the engine
+**`size: 0` is a request for the engine to CHOOSE a size** (in a plate's, cut's or added
+member's weld block; on the `weld` operation a fillet or `pjp` of size 0 is **X** — `welds.md`
+§ Weld typology); any non-zero value is stored verbatim. Zero is not "no weld" and not "leave it unset" — the engine
 substitutes a size and that is what ends up in the model. What it picks depends on the type,
 the plate, the design code's weld-size rounding, and whether the code states welds by leg or by
 throat (a zero is replaced by a code-dependent default, rounded UP to the code's weld-size step,
@@ -274,8 +275,8 @@ type is then discarded — send it explicitly.
 | `washerPlateShape` | — | — | — | R | — | — | `circular`, `rectangular` |
 | `washerPlateSize` | — | — | — | Y | — | — | m |
 | `headDiameter` | — | — | — | — | Y | — | m |
-| `headedStudMaterialId` | — | — | — | — | Y | — | catalog id |
-| `reinforcementMaterialId` | — | — | — | — | — | Y | catalog id |
+| `headedStudMaterialId` | — | — | — | — | Y — R on `american` (501 without it) | — | catalog id |
+| `reinforcementMaterialId` | — | — | — | — | — | Y — R on `american` (501 without it) | catalog id |
 | `reinforcementShape` | — | — | — | — | — | Y — send `lShape` | `lShape`, `uShape` |
 | `mandrelDiameter` | — | — | — | — | — | S | × ø |
 | `hookRotations` | — | — | — | — | — | Y on a layer grid, S on a `userPositions` grid | rad, one per anchor |
@@ -346,8 +347,9 @@ Which style to author in, and how to read one back: `grids.md`.
 
 ## contact
 
-**The weld `placement` table above applies unchanged, minus the two `weld.*` rows** — same
-operands, same bases, same asymmetry. There is no `weld` block. For a contact against concrete,
+**The weld `placement` table above applies, minus the two `weld.*` rows** — same operands,
+same bases, same asymmetry — except that the **X** cells of the edge indexes are **I**: a
+`contact` stores those bodies and warns that it built nothing (`welds.md` § Edge indexes). There is no `weld` block. For a contact against concrete,
 use `contact-grid`.
 
 ---

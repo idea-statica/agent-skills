@@ -56,8 +56,8 @@ a cutting tool → `members.md` · which fields apply per `cutBy.kind` → `fiel
      count moves when the cut bites (and the weld count moves one step earlier, when the
      members merely touch). But these are WALLS, not pieces: IOM is a design-intent model, and
      IOM's `ConnectionData` contract stores `CutBeamByBeamData` as
-     `{Name, ModifiedObject, CuttingObject, Method, Offset, IsWeld}` — the cut's recipe, never
-     its result.
+     the cut's settings (objects, method, orientation, offset, plane, cut part, extension, welds)
+     — its recipe, never its result.
   3. **IFC — solids, but not separable.** It does carry `IFCFACETEDBREP` + `IFCCLOSEDSHELL`,
      yet the member stays one `IFCBEAM` with one closed shell however deeply it is cut; only
      the file grows. Useless for counting, useful for telling a cutting tool from a body.
@@ -142,6 +142,12 @@ closes that gap instead of ending the member at the first material, so a clipped
 becomes one slanted face. **Extend needs something to pull** — no gap between member and tool,
 nothing to do.
 
+**A cut made in the desktop application can leave the choice to the engine**, and the typed GET
+then reads `extendMember: false` even where the engine extends the member. `GET .../export-iom`
+gives the value the engine uses, in `<CutBeamByBeamData><ExtendBeforeCut>`. A GET → PUT of such
+a cut writes `false` and changes its geometry, so before writing a desktop cut back, set
+`extendMember` from `<ExtendBeforeCut>`.
+
 **Do NOT confuse it with the automatic prolongation.** The far end (unchanged by the flag)
 comes from the model prolonging a member past its last MODIFYING operation — see
 *"Member length is NOT yours to read"* in members.md. Reading that end as extend's doing is
@@ -223,8 +229,8 @@ own span, and place the plane inside it.
 operation by design (members.md), so the free end moves with the plane by the same amount
 whether or not the cut does what you meant. Judge a cut by cut faces/parts, never by bbox.
 
-**Omitted, `origin` is the global origin and `normalVector` is the vertical axis** — so a plane
-sent with neither is horizontal through the node. Send only the fields of the chosen method:
+**Omitted, `origin` is (0,0,0) and `normalVector` (0,0,1) in the `relatedTo` frame** — with
+`relatedTo:"joint"` a plane sent with neither is horizontal through the node. Send only the fields of the chosen method:
 how `rotationX/Y/Z` under `byNormalVector` or `byIntersection`, and `normalVector` under
 `byAngles`, are treated is not specified.
 
@@ -238,7 +244,7 @@ how `rotationX/Y/Z` under `byNormalVector` or `byIntersection`, and `normalVecto
   member → silent no-op cut. **Use `plateOperationId` (a plate-creating op id — what the
   GUI stores for Origin=Plate).** The sibling field `plateId` (internal IOM plate id)
   is REJECTED on POST with HTTP 422 — use `plateOperationId`.
-- `method:"byAngles"` — base normal before rotation is **global Z**. To cut, the
+- `method:"byAngles"` — with `relatedTo:"joint"` the base normal before rotation is **global Z**. To cut, the
   rotation must lean the normal into the member's axis; a rotation leaving the plane
   parallel is correctly rejected ("The cutting plane is parallel to beam") — for a beam
   along +X only `rotationY` cuts; this is geometry, not a bug.

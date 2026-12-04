@@ -170,11 +170,13 @@ different property than its name suggests. `evaluate-expression` is the quick wa
 **A parameter may drive a property its own expression reads only if the value settles** —
 applying it once leaves the value it reads unchanged. E.g.
 `if(GetValue('COL', 'CrossSection.Bounds.Height', 0) > 0.2, 'HEA200', 'IPE220')` linked to
-COL's cross-section (both sections in the project) flips it on every application. `POST links`
-refuses such a link with 422 *"… cannot drive property … : The value does not settle: applying
-the parameters changes a model property it is evaluated from."*; a `PUT` that makes an existing
-link do it is reported like any value the property cannot take (§*What a 200 promises*), with
-that message and `(parameter link N)`.
+COL's cross-section (both sections in the project) never settles. `POST links` refuses such a
+link with 422 *"… cannot drive property … : The value does not settle: applying the parameters
+changes a model property it is evaluated from."* — also the second link of a two-member cycle (a parameter on COL reading B1 and one on B1
+reading COL); both members stay as they were. A `PUT` that makes an existing link unsettled is
+reported like any value the property cannot take (§*What a 200 promises*), with that message
+and `(parameter link N)`; the member stays on the value it started from. **Fix or remove that
+link: until then every `PUT` reports it**, whichever parameter it updates.
 
 ## Discover what can be driven
 
@@ -382,9 +384,9 @@ So: **verify a link by reading the model back** — never from the status code. 
 "stored", not "applied".
 
 **Pick the read channel that carries the field, or you will invent a silent failure.**
-`export-iom-connection-data` returns welds and concrete blocks as bare `{"id": N}` — **no
+In JSON `export-iom-connection-data` returns welds and concrete blocks as bare `{"id": N}` — **no
 material, no type, no geometry** — so anything about a weld read through it looks inert. The
-channel that answers is `export-iom` (XML): the weld material is `<WeldData><Material><Id>`
+channel that answers is XML (`Accept: application/xml`, or `export-iom`): the weld material is `<WeldData><Material><Id>`
 (`0` = automatic; a cut's welds: `welds.md`), `<MatConcrete>` for the block,
 `<MaterialBoltGrade>` for a grid's grade. Plate and cross-section materials do come through
 connection-data, nested as `material.element.name` with `fy` beside it.

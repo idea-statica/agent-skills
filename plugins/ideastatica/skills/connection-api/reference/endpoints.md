@@ -16,10 +16,11 @@ the response headers name the current one (`api-supported-versions` / `api-depre
 > v5. Its swagger says: *"still served, but it will be removed in a later release. Use version
 > 5.0."* No date is given.
 >
-> **The whole v4→v5 difference is cross-sections plus one load-effect route.** v5 = v4 plus
-> six cross-section routes, one `{cssId}/geometry` sub-resource, and
-> `DELETE .../load-effects` (delete all); no other route, and no request body of a surviving
-> route, differs; the rows below marked **not on v4** are those. One response differs: the
+> **The whole v4→v5 difference is cross-sections, stored results and one load-effect route.**
+> v5 = v4 plus six cross-section routes, one `{cssId}/geometry` sub-resource, the six `GET`
+> routes that read stored results (§ Calculation), and `DELETE .../load-effects` (delete all);
+> no other route, and no request body of a surviving route, differs; the rows below marked
+> **not on v4** are those (on v4 they answer 404; `DELETE .../load-effects` answers 400). One response differs: the
 > cross-section list/create pair answers an IOM cross section on v4 (`cross-sections.md`). One
 > path parameter differs: the per-template routes take the int `templateId` on v5 and the library
 > GUID on v4 (`io-shapes.md` § Template). To check another
@@ -53,7 +54,7 @@ The section names below are the swagger tags, so search by the tag you already h
 | POST | `/api/5/projects/open` | Opens an IdeaCon project from the provided file. |
 | GET | `/api/5/projects/{projectId}` | Get data of the project. |
 | PUT | `/api/5/projects/{projectId}` | Updates ConProjectData of project. |
-| GET | `/api/5/projects/{projectId}/close` | Closes the project and releases resources in the service. **A GET with a side effect** (204): it closes the project; later calls on it answer 404. |
+| GET | `/api/5/projects/{projectId}/close` | Closes the project and releases resources in the service. **A GET with a side effect** (204): it closes the project; later calls on it answer 404. A project that is not open answers 204 too, so closing twice is harmless; another client's project stays open and answers **404**. |
 | GET | `/api/5/projects/{projectId}/download` | Downloads the current IdeaCon project from the service, including all changes made by previous API calls. |
 | POST | `/api/5/projects/{projectId}/update-iom-file` | Update the IDEA Connection project by an `OpenModelContainer` (model and results; the type is in the public NuGet package `IdeaStatiCa.OpenModel`). |
 
@@ -89,22 +90,60 @@ The section names below are the swagger tags, so search by the tag you already h
 | Method | Path | Summary |
 |---|---|---|
 | POST | `/api/5/projects/{projectId}/connections/calculate` | Runs CBFEM calculation and returns the summary of the results. |
-| POST | `/api/5/projects/{projectId}/connections/rawresults-text` | Gets JSON string which represents raw CBFEM results (an instance of CheckResultsData). |
+| POST | `/api/5/projects/{projectId}/connections/rawresults-text` | Runs CBFEM calculation of the connections and gets, for each of them, a JSON string which represents its raw CBFEM results (an instance of CheckResultsData). |
 | POST | `/api/5/projects/{projectId}/connections/results` | Gets detailed results of the CBFEM analysis. |
 | POST | `/api/5/projects/{projectId}/connections/{connectionId}/calculate` | Runs CBFEM calculation of a single connection and returns the summary of the results. |
 | POST | `/api/5/projects/{projectId}/connections/{connectionId}/rawresults-text` | Runs CBFEM calculation of a single connection and gets a JSON string which represents its raw CBFEM results. |
+| GET | `/api/5/projects/{projectId}/connections/{connectionId}/results` | **not on v4** — Reads the detailed results of the last calculation: the envelope over its calculated load effects, equal to `POST .../connections/results` for this connection. |
+| GET | `/api/5/projects/{projectId}/connections/{connectionId}/results/load-effects` | **not on v4** — The results of several load effects of the last calculation, as `[{loadEffectId, result}]`; optional `?loadEffectIds=` picks them (default: every calculated one). |
+| GET | `/api/5/projects/{projectId}/connections/{connectionId}/results/load-effects/{loadEffectId}` | **not on v4** — The results of one load effect of the last calculation, the values the desktop shows for it. |
+| GET | `/api/5/projects/{projectId}/connections/{connectionId}/rawresults` | **not on v4** — The raw CBFEM results of the last calculation (the envelope), as a JSON **object**, not a string. |
+| GET | `/api/5/projects/{projectId}/connections/{connectionId}/rawresults/load-effects` | **not on v4** — The raw form of `GET .../results/load-effects`, same rules. |
+| GET | `/api/5/projects/{projectId}/connections/{connectionId}/rawresults/load-effects/{loadEffectId}` | **not on v4** — The raw form of `GET .../results/load-effects/{loadEffectId}`, same rules. |
 
-The two **single-connection** variants take the connection in the PATH (no body array) and
+The two **single-connection** `POST` routes (`.../{connectionId}/calculate`, `.../{connectionId}/rawresults-text`) take the connection in the PATH (no body array) and
 accept an optional **`?loadEffectIds=`** query (repeatable / array) to calculate a SUBSET of
-the connection's load effects. The plural forms above take the bare JSON array of connection
+the connection's load effects. The plural `POST` routes take the bare JSON array of connection
 ids as the body and have no such selector. Response of the singular `calculate` is one
 `ConResultSummary` object, not an array.
+
+### Reading stored results
+
+The six `GET` routes above read what the last calculation of the connection left behind and
+**never calculate**. The `POST` routes are the other side: `calculate` and `rawresults-text`
+solve, `POST .../connections/results` reads.
+
+- **No stored results** — never calculated, opened from a file, or emptied by a write since
+  (`io-shapes.md` § POST …/connections/results) — is an answer, not an error: 200 with an empty result. `GET .../results` and
+  `GET .../results/load-effects/{id}` add the warning `warnNotCalculated` to `messages`
+  (*"Connection '1' is not calculated, so it holds no results. Calculate the connection to read
+  them."*); the two list routes answer `[]`; `GET .../rawresults` holds nothing but `codeType`.
+  `POST .../connections/results` gives the same empty result without the warning, so read the
+  GET when you need to tell "not calculated" from "nothing to report".
+- **A per-load-effect read equals calculating that load effect alone** (`calculate?loadEffectIds=`;
+  fatigue: the pair with the reference, below) — calculate every load effect once, then read each
+  one, instead of one run per load effect. The envelope reads cover the whole last calculation;
+  the `analysis` of a per-load-effect raw read holds only that load effect (fatigue: also the
+  reference).
+- **The last calculation is the last solve:** a subset run (`?loadEffectIds=`, by `calculate` or
+  `rawresults-text`) replaces the stored results, and the reads then serve only that subset.
+- **Which ids it takes:** an id the connection does not have → **404** (*"Load effect '999' was
+  not found in connection '1'."*); a load effect the last calculation left out → **422**
+  (*"Load effect '1' was not part of the last calculation of connection '1'. Calculated load
+  effects: 2."*); an empty `?loadEffectIds=` → **400**.
+- **Fatigue** (`analysisType: fatigues`) has no envelope: the envelope reads give the reference
+  load effect against the last calculated one. A per-load-effect read gives the range of that
+  load effect against the reference; the reference has no result of its own, so the list leaves
+  it out and naming it — by path or in `?loadEffectIds=` — is **422**.
 
 **One calculation per project at a time.**
 - A second `calculate-async` while a job runs answers **409**. A `calculate-async` sent while a
   synchronous `calculate` runs waits for it and then answers 202.
 - These wait until the running calculation ends, then answer normally: a synchronous
-  `calculate`, `rawresults-text`, every write, `POST .../connections/results`,
+  `calculate`, `rawresults-text`, every write, `POST .../connections/results`, the six
+  stored-result reads (`GET .../results`, `GET .../results/load-effects`,
+  `GET .../results/load-effects/{loadEffectId}`, `GET .../rawresults`,
+  `GET .../rawresults/load-effects`, `GET .../rawresults/load-effects/{loadEffectId}`),
   `GET .../download`, `GET .../export-iom`, `GET .../export-iom-connection-data`,
   `GET .../export-ifc`, `GET .../export-dwg`, every report (`GET .../reports/*` of one
   connection, `POST .../reports/*`) and every typed operation read
@@ -114,8 +153,8 @@ ids as the body and have no such selector. Response of the singular `calculate` 
   once.
 - For a long run use `calculate-async`, or give the client a timeout longer than the run.
   Dropping a synchronous calculate request (client timeout, closed socket) cancels that
-  calculation and leaves the project unlocked, but the connection can keep partial results
-  (some load effects) — calculate it again.
+  calculation and leaves the project unlocked; the interrupted connection then holds no
+  results (§ Reading stored results) — calculate it again.
 
 **`?loadEffectIds=` is the authoritative list of what to solve — it OVERRIDES the `active`
 flag.** A load effect that is `active:false` still gets calculated when its id is listed.
@@ -128,7 +167,8 @@ calculating endpoint — it re-runs CBFEM on its own terms rather than reading b
 `calculate` just produced. So `calculate?loadEffectIds=1` followed by a bare `rawresults-text`
 silently gives you raw results for ALL active LEs. Pass the selector to **each** call that must
 be restricted; `rawresults-text?loadEffectIds=1` honours it (`analysis` → `['1']`, and
-`?loadEffectIds=99` → 422).
+`?loadEffectIds=99` → 422). To read the raw results of the last calculation without solving
+again, use `GET .../connections/{connectionId}/rawresults` (§ Reading stored results).
 
 Signals for "was the subset honoured?" — the governing `loadCaseId` in `resultSummary` (follows
 the selection), and run time (a subset run is visibly shorter). The
@@ -183,9 +223,8 @@ Three more fields worth reading alongside it:
 **Cancelling.** `DELETE .../calculation-jobs/{jobId}` answers **202**; its body may still read
 `running`. Poll the job until its status is terminal: `cancelled`, or `finished` / `failed` if
 it ended first. A cancelled job's `results` is null. A connection the job finished keeps its new
-results. What a connection the cancel interrupted holds afterwards depends on timing — it can be
-empty, or carry partial or complete new results — so read `POST .../connections/results` per
-connection afterwards and calculate again every connection the job did not finish. A DELETE on a
+results; the connection the cancel interrupted holds no results (§ Reading stored
+results), so calculate again every connection the job did not finish. A DELETE on a
 finished job answers 202 and leaves it `finished`; an unknown job id is 404.
 
 ## Member
@@ -193,9 +232,9 @@ finished job answers 202 and leaves it `finished`; an unknown job id is 404.
 | Method | Path | Summary |
 |---|---|---|
 | GET | `/api/5/projects/{projectId}/connections/{connectionId}/members` | Gets information about all members in the connection. |
-| POST | `/api/5/projects/{projectId}/connections/{connectionId}/members` | Adds a new member to the connection. |
-| PUT | `/api/5/projects/{projectId}/connections/{connectionId}/members` | Updates the member in the connection with the provided data. |
-| DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}` | Deletes the specified member from the connection. |
+| POST | `/api/5/projects/{projectId}/connections/{connectionId}/members` | Adds a new member to the connection, with a zero loading in every load effect at each end it is loaded at (the end it is not connected by; both ends when continuous). |
+| PUT | `/api/5/projects/{projectId}/connections/{connectionId}/members` | Updates the member in the connection with the provided data. A change of `connectedBy` / `isContinuous` moves its loadings with it (`io-shapes.md` § LoadEffect). |
+| DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}` | Deletes the specified member from the connection, together with its loadings in every load effect. |
 | GET | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}` | Gets information about the specified member in the connection. |
 | PUT | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}/set-bearing-member` | Set bearing member for memberId. |
 
@@ -284,7 +323,13 @@ you need is among them:**
 
 Library sizes on an ECEN project: 96 steels, 16 concretes, 8 bolt grades, 14 welding, 2
 headed-stud grades, 11 reinforcement, 6 pins, **tens of thousands of cross-sections**, **133 bolt
-assemblies** (an `american` project: 43 steels, 94 bolt assemblies; pins are ECEN only). So discover the name from the library rather than knowing it out-of-band.
+assemblies** (an `american` project: 43 steels, 94 bolt assemblies). So discover the name from the library rather than knowing it out-of-band.
+
+**Three libraries exist only under some codes.** `headed-stud-grade` and `reinforcement` answer
+on `ecen` and `american` projects only, `pin` on `ecen` only; elsewhere the library GET and the
+POST are **422** (*"Reinforcement materials are only available for the ECEN, American design
+codes, which offer Reinforcement anchors (project design code: Canada)."*). The anchor types
+follow the same split (`grids.md` § anchor-grid: choosing the anchor type).
 
 `materialType` is matched exactly: send `cross-sections` and `bolt-assemblies` in that
 hyphenated plural form. camelCase or singular variants (`crossSection`, `css`, `section`,

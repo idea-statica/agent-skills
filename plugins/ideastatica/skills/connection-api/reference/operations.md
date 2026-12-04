@@ -210,8 +210,8 @@ block materializes),
 `contact-grid` (the foundation block materializes and IS exported to IOM as
 `ConcreteBlockData`; without a block it is a plate-to-plate contact of at least two distinct
 plates and creates no block), `contact` (**a contact adds one entry to the weld collection**,
-but only `export-iom` tells it from a weld: there it is a `<WeldData>` carrying the operation
-name, its `WeldType` and `ConnectedParts`. In `export-iom-connection-data` a weld entry is a
+but only the XML exports tell it from a weld: there it is a `<WeldData>` carrying the operation
+name, its `WeldType` and `ConnectedParts`. In JSON connection-data a weld entry is a
 bare `{"id": N}` with no type, so contacts can be counted there but not identified. There is
 no separate contact collection either way). `pin-grid` works: it needs **three
 distinct parallel plates** (two → 422 naming the rule), and the pin material endpoints plus
@@ -249,7 +249,8 @@ otherwise "There is no parallel edge..." → prefer the host operation's own `we
 POST .../operations/weld
 { "name": "W1", "active": true, "placement": "edgeToSurface",
   "firstMemberOrPlate":  { "operationId": 4, "plateSubIndex": 1 },
-  "secondMemberOrPlate": { "memberId": 1, "plateSubIndex": 0 },
+  "firstPlateEdgeIndex": [1],
+  "secondMemberOrPlate": { "memberId": 1, "plateSubIndex": 0 }, "secondPlateEdgeIndex": 1,
   "weld": { "kind": "continuous", "type": "doubleFillet", "size": 0.005 } }
 ```
 
@@ -276,6 +277,15 @@ put(".../operations/cut", cut)             # the body's `id` picks the target
   up, or the first operand's edge passes THROUGH the second's surface instead of lying on it; qualify
   the operand, else use the host op's integrated `weld` field, and trim a penetrating plate with a
   `plate-cut` before the weld (`welds.md` § Read this before authoring any weld).
+- `"The weld operation created no weld or contact - the selected edges do not touch along a
+  length, or the weld is not possible there. Review the welded edges."` — a `weld` or `contact`
+  whose edges meet only at a corner, or a `contact` sent without edge indexes (`welds.md`).
+- `"A weld duplicates the weld created by the operation '…' - welds in the same location prevent
+  the analysis. Remove one of them."` — a second weld on an already welded edge
+  (`welds.md` § Failure fingerprints).
+- `"A double fillet weld welds a plate lying flat on another plate - …"` — a doubler with
+  `doubleFillet`; use a single fillet (`plates.md`).
+- `"Invalid edge."` — a `firstPlateEdgeIndex` past the candidate edges; nothing is welded.
 - `"Nothing to connect"` — a grid's connected items aren't valid plates (e.g. a `{memberId}`
   item listed first). Parallel plates that merely do not overlap are not reported (`grids.md`).
 - `"Input data of generally located plate are not valid."` — a `member`-positioned plate whose

@@ -8,7 +8,8 @@ itself a JSON document** (a serialized results object), so you must parse twice:
 arr = resp.json()                 # list[str]
 data = json.loads(arr[0])         # results for the first connection
 ```
-(If a connection failed, its element is the literal string `"Results for connection {id} failed"`.)
+(If a connection failed, its element is the text `Results for connection {id} failed: <reason>`;
+test the prefix, not equality. The call still answers 200.)
 
 **Single-connection form:** `POST .../connections/{connId}/rawresults-text` takes the
 connection in the PATH (no body) and returns ONE JSON string, not an array — still parse twice:
@@ -61,8 +62,8 @@ MPa / percentages for display), **raw results are unscaled**:
 > `io-shapes.md`). There the same numbers are pre-scaled and the units are NOT uniform:
 > weld/bolt/anchor `unityCheck` is already a **percent** (not a 0..1 ratio), plate
 > `maxStress` is in **MPa**, plate `maxStrain` is on a **ratio×10000** scale
-> (ε_Pl % = maxStrain / 100), and `checkResSummary.checkValue` means different things per
-> `name` (percent for Analysis/Welds/Bolts/Anchors, ratio for Plates). Raw results avoid that
+> (ε_Pl % = maxStrain / 100), and `checkResSummary.checkValue` is the raw summary value ×100, a
+> different quantity per row (`io-shapes.md` § CheckResSummary). Raw results avoid that
 > inconsistency — everything is SI + ratios. Prefer raw results when you need numeric
 > values you control the scaling of; prefer `unityCheckMessage` from the simplified
 > endpoints when you just want a display string that matches the app.
@@ -324,15 +325,15 @@ of bisecting amplitudes:
 
 1. `PUT .../settings` — `calculationCommon/Checks/Shared/LimitPlasticStrain` to ~`1e-4`
    (and `…/LimitPlasticStrainForHighStrengthSteel` alongside it),
-   `calculationCommon/Analysis/AnalysisGeneral/Shared/StopAtLimitStrain` **and**
-   `…/Member_StopAtLimitStrain` to `true`. Raise
-   `…/Member_NumberOfLoadSteps` (default **10**, i.e. 10 % granularity) for a finer read.
+   `calculationCommon/Analysis/AnalysisGeneral/Shared/StopAtLimitStrain` to `true` — the only
+   stop setting a connection reads (`Member_StopAtLimitStrain` and `Member_NumberOfLoadSteps`
+   do not change a connection's run).
 2. Apply a load deliberately far too large and solve.
 3. `analysis[*].appliedLoadPercentage` is now the fraction the ramp reached; **first-yield
    magnitude = applied magnitude × that fraction**. One solve per component, no search.
 
 An elastic state returns `1.0` (the solver does not intervene); an overloaded one returns the
-fraction reached. Restore the real `LimitPlasticStrain` and turn the stops off afterwards — the
+fraction reached. Restore the real `LimitPlasticStrain` and turn `StopAtLimitStrain` off afterwards — the
 lowered limit is not the model's.
 
 Two cautions. The scaled-down magnitude is derived from a run that had *already yielded*, where
@@ -466,7 +467,7 @@ the desktop's *Weld sections* table: Item = `name`, Edge = `joinedItemName`, Sec
 | `stressDiagram` / `stressDiagramTau` | `[[position_m, stress_Pa], ...]` polylines of the normal / shear stress range along the section (position in **m** from 0 to `length`), already relative to the reference |
 | `plateUID` | list of int, internal plate ids this check touches |
 | `originId` | double, internal reference id |
-| `sectionLine` | list of `"x,y,z"` global-coordinate strings, **m** — the section's polyline: two points for a straight section, more where it passes bolt holes |
+| `sectionLine` | list of polylines, each a list of `"x,y,z"` global-coordinate strings, **m**; a straight section is one polyline of two points |
 
 `fatigueAnchorChecks` (per anchor, one entry per anchor):
 | Field | Unit / meaning |

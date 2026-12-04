@@ -54,7 +54,7 @@ JSON array of connection ids — `[1]`, `[1, 2, 3]`. Plain `integer[]`, not an o
 ### CheckResSummary
 | Field | Type | Notes |
 |---|---|---|
-| `checkValue` | double | check value — **NOT a uniform unit** (percent for Analysis/Welds/Bolts/Anchors, a small ratio for Plates). Don't assume 0..1; for display prefer `unityCheckMessage`. **`-100.0` is a sentinel for "not calculated/skipped"** (e.g. the Buckling row when `includeBuckling` is false, and the GMNA row) — check `skipped` rather than treating `-100.0` as a real percentage. See `io-shapes.md` / `raw-results.md`. |
+| `checkValue` | double | check value in %, a different quantity per row (`io-shapes.md` § CheckResSummary). Don't assume 0..1; for display prefer `unityCheckMessage`. **`-100.0` is a sentinel for "not calculated/skipped"** (e.g. the Buckling row when `includeBuckling` is false, and the GMNA row) — check `skipped` rather than treating `-100.0` as a real percentage. See `io-shapes.md` / `raw-results.md`. |
 | `checkStatus` | bool | this check passed? |
 | `loadCaseId` | int | |
 | `name` | string | check name (e.g. plates, bolts, welds) |
@@ -62,8 +62,9 @@ JSON array of connection ids — `[1]`, `[1, 2, 3]`. Plain `integer[]`, not an o
 | `skipped` | bool | if true, check not calculated — ignore `checkValue` |
 
 Detailed results: `POST .../connections/results` returns `ConnectionCheckRes[]`
-(richer CBFEM data). Raw results: `POST .../connections/rawresults-text` returns a JSON
-string representing `CheckResultsData`.
+(richer CBFEM data). Raw results: `POST .../connections/rawresults-text` returns an array
+of JSON strings, one per requested connection, each a serialized `CheckResultsData` or, for a
+connection that failed, a text (`raw-results.md`). `POST .../connections/{connectionId}/rawresults-text` returns one string.
 
 ## Load effects
 
@@ -92,7 +93,8 @@ Send both flags on every `set-load-settings` call (`io-shapes.md` § DTO: ConLoa
 ## Errors — ProblemDetails (RFC 7807)
 Every error answers a ProblemDetails body as `application/problem+json` — 400 (with an `errors`
 map from model binding), 401, 404 (an unknown route included), 405, 409, 415, 422, 500 and 501 alike.
-Read `detail` for the sentence; a 400 names the offending fields under `errors`.
+Read `detail` for the sentence; a 400 names the offending fields under `errors`. The deprecated
+v1–v3 routes answer some failures as 400 with a bare JSON string `"Request failed …"` instead.
 | Field | Type |
 |---|---|
 | `status` | int (HTTP status) |
@@ -104,7 +106,7 @@ Read `detail` for the sentence; a 400 names the offending fields under `errors`.
 | 401 | `ClientId` header missing, misspelled, not a GUID, or an unknown id (SKILL.md rule 1) |
 | 400 | Model binding: a malformed body or a missing required property — the `errors` map names it |
 | 404 | Project / connection not found (or project not open in this client session) |
-| 409 | An operation id of another kind; a `calculate-async` while a job runs (`endpoints.md` § Calculation) |
+| 409 | An operation id of another kind; a typed cross-section PUT on a section of the other kind (library vs parametric); a `calculate-async` while a job runs (`endpoints.md` § Calculation) |
 | 405 | Method not allowed on the route |
 | 415 | Unsupported media type |
 | 422 | Validation failed |

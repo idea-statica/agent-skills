@@ -76,7 +76,7 @@ The section names below are the swagger tags, so search by the tag you already h
 | Method | Path | Summary |
 |---|---|---|
 | GET | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | Gets all load effects defined in the specified connection. |
-| DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | **not on v4** (400 *unsupported API version* there) — Deletes every load effect with its internal forces; 200 returns the deleted ids (`[]` when none). Load effects posted afterwards are numbered from 1. |
+| DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | **not on v4** (400 *unsupported API version* there) — Deletes every load effect with its internal forces, except the special-purpose ones a desktop capacity-design or horizontal-tying analysis stores; 200 returns the deleted ids (`[]` when none). The next POST takes the highest remaining id + 1. |
 | POST | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | Adds a new load effect to the connection. |
 | PUT | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | Update load impulses in conLoading. |
 | POST | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects/calculate-load-extremes` | Calculates load extremes for the connection and keeps only the critical load effects active. |
@@ -260,8 +260,9 @@ Uniform pattern for each `{kind}` ∈ `weld`, `cut`, `plate-cut`, `bolt-grid`, `
 `pin-grid`, `contact`, `contact-grid`, `negative-member`, `negative-plate`,
 `stiffening-member`, `stiffening-plate`, `work-plane` — **13 kinds, on 2 path templates**
 (`/{kind}` carries GET+POST+PUT, `/{kind}/{operationId}` carries GET). Two extra
-non-CRUD helper paths also live under `/operations/` (`common-properties`, `weld-sizing`),
-so the swagger shows 15 `/operations/*` path stems in total, not 13.
+non-CRUD helper paths also live under `/operations/` (`common-properties`, `weld-sizing`), and
+`{operationId}/linkable-properties` belongs to the parameters (`parameters.md`), so the swagger shows
+16 `/operations/*` path stems in total, not 13.
 
 | Method | Path | Summary |
 |---|---|---|
@@ -331,10 +332,10 @@ POST are **422** (*"Reinforcement materials are only available for the ECEN, Ame
 codes, which offer Reinforcement anchors (project design code: Canada)."*). The anchor types
 follow the same split (`grids.md` § anchor-grid: choosing the anchor type).
 
-`materialType` is matched exactly: send `cross-sections` and `bolt-assemblies` in that
-hyphenated plural form. camelCase or singular variants (`crossSection`, `css`, `section`,
-`boltAssembly`, …) are refused with a 422 whose message lists the nine accepted values — read
-that message rather than guessing at spellings.
+`materialType` is matched without regard to case, but the spelling is exact: send
+`cross-sections` and `bolt-assemblies` with the hyphen and in the plural. Other spellings
+(`crosssections`, `cross-section`, `css`, `boltAssembly`, …) are refused with a 422 whose message
+lists the nine accepted values — read that message rather than guessing at spellings.
 
 The library is design-code specific: the same call on an Indian project heads `E 250
 (Fe 410 W)` and on a Chinese one `Q235`, so create the project with the `countryCode` you

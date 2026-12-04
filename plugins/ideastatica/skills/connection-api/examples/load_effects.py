@@ -216,7 +216,7 @@ def print_summary(summaries: list[dict]) -> None:
         for chk in s.get("resultSummary") or []:
             if chk.get("skipped"):
                 continue
-            # checkValue is not a uniform 0..1 ratio; use the preformatted message.
+            # checkValue is a percent, a different quantity per row; use the preformatted message.
             ok = "ok" if chk.get("checkStatus") else "NOT OK"
             msg = chk.get("unityCheckMessage") or f"checkValue={chk.get('checkValue')}"
             print(f"    - {chk.get('name')}: {msg} [{ok}]")

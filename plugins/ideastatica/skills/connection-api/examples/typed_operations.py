@@ -174,7 +174,7 @@ def build(api, project, conn):
         "name": "CUT-COL",
         "member": {"kind": "member", "memberId": col},
         "cutBy": {"kind": "plateOfOperation", "operationId": bp, "plateSubIndex": 1},
-        "cuttingMethod": "surface", "direction": "perpendicular",
+        "cuttingMethod": "surface",
         "websWeld": weld("doubleFillet", 0.006), "flangesWeld": weld("doubleFillet", 0.008)})
 
     # Grout / vent hole: a negative CHS volume through the plate, then a plate-cut by it.
@@ -331,7 +331,7 @@ def build(api, project, conn):
         "name": "CUT-STUB",
         "member": {"kind": "stiffeningMember", "operationId": stub},
         "cutBy": {"kind": "member", "memberId": col},
-        "cuttingMethod": "surface", "direction": "perpendicular",
+        "cuttingMethod": "surface",
         "websWeld": weld("doubleFillet", 0.004), "flangesWeld": weld("doubleFillet", 0.005)})
 
     # ---- edit one operation: GET -> change one field -> PUT ---------------------------

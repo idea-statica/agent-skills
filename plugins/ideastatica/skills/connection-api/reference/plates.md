@@ -234,9 +234,11 @@ location:"leftSide", inputMethod:"byAngles", positionX}`.
     give `Analysis 100 %`. What it costs is capacity, not stability — one-sided welds there
     reach a markedly higher weld utilisation than `doubleFillet`. So choose two-sided for a butted end because of the throat you get, and
     treat the singularity as the separate, sharper failure it is.
-  In both cases the operation is accepted with `addedWithoutIssues: true` and an **empty
-  `issues[]`**, and the weld is real and full-length in IOM — so neither the wrapper nor a
-  weld count tells you. **Read the `Analysis` row, never `passed`**: it can say
+  The doubler with `doubleFillet` comes back `addedWithoutIssues: false` with the *"A double
+  fillet weld welds a plate lying flat on another plate…"* warning (`operations.md` § Typical
+  `issues[].details`). The rib with a one-sided weld is accepted with
+  `addedWithoutIssues: true` and an **empty `issues[]`**, and its weld is real and full-length in
+  IOM — so for it neither the wrapper nor a weld count tells you. **Read the `Analysis` row, never `passed`**: it can say
   `passed: true` alongside `Analysis: Singularity`. Only `Analysis 100 %` means the parts
   are actually bonded. A 422 is not owed here — stability is not decidable from the request.
 - Orientation follows the host plate: a `rib` stands **PERPENDICULAR** to the host wall, a

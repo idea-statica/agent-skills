@@ -48,8 +48,8 @@ try
     Console.WriteLine($"Members: [{string.Join(", ", members.Select(m => $"({m!["id"]},{m!["name"]})"))}]");
 
     // 2) Existing load effects (so we have an id to PUT later) — and, more importantly, the
-    //    (memberId, position) slots this connection actually registers. That is not derivable
-    //    from connectedBy; see BuildMemberLoadings. A model imported with results has at least one LE.
+    //    (memberId, position) slots this connection actually registers (a desktop model fixes
+    //    them per member); see BuildMemberLoadings. A model imported with results has at least one LE.
     var existing = await http.GetFromJsonAsync<JsonArray>($"{cbase}/load-effects?isPercentage=false") // absolute N / N·m
         ?? new JsonArray();
     Console.WriteLine($"Existing load effects: [{string.Join(", ", existing.Select(le => $"({le!["id"]},{le!["name"]})"))}]");
@@ -151,8 +151,8 @@ finally
 // Build ConLoadEffectMemberLoad[] — one section load per active member. A member with
 // "active": false is skipped: one loading on an inactive member makes the service refuse the
 // whole POST with 422 "ConLoadEffectMemberLoad is defined for member 'N' that is not active".
-// The position comes from an existing load effect when there is one (knownSlots); a member no
-// load effect has loaded yet accepts either end, so the fallback ("Begin" if continuous, else
+// The position comes from an existing load effect when there is one (knownSlots); on a connection
+// without load effects a member accepts either end, so the fallback ("Begin" if continuous, else
 // "End") is free. NOTE: this is
 // ConLoadEffectPositionEnum, whose wire values are PascalCase ("Begin"/"End") — do not
 // confuse with ConMember.connectedBy, which is lowercase ("begin"/"end"); input binding is
@@ -162,8 +162,8 @@ finally
 // tension in a stub on +x of the node (an ended connectedBy "begin" member, or a continuous
 // member's "End" loading) and compression on -x (an ended "end" member, or a continuous
 // member's "Begin" loading). An ended member's loading acts the same under either position
-// label. Members omitted from memberLoadings are NOT an error; GET the load effect back to see
-// the rows it stored. Send all six sectionLoad components, spelled exactly. See
+// label. Members omitted from memberLoadings are NOT an error; the POST answer is the stored load
+// effect, zero rows included. Send all six sectionLoad components, spelled exactly. See
 // reference/io-shapes.md § LoadEffect.
 JsonArray BuildMemberLoadings(JsonArray members, IReadOnlyDictionary<int, string> knownSlots)
 {

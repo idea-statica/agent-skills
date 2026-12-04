@@ -122,7 +122,7 @@ void PrintBuckling(JsonArray? rows)
         : $"  Buckling: {rows.Count} shape(s), factor n/a");
 }
 
-// Summary checkValue is NOT a uniform unit (percent for Analysis/Welds, ratio for Plates);
+// Summary checkValue is a percent, a different quantity per row (plastic strain for Plates);
 // display the preformatted unityCheckMessage, skip skipped rows.
 void PrintSummary(JsonArray? rows)
 {

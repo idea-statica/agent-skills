@@ -114,8 +114,9 @@ class ConnectionApi:
         return resp.json()
 
     def cancel_job(self, project_id: str, job_id: str) -> dict:
-        # 202; poll the job until terminal, then read POST .../connections/results per
-        # connection — reference/endpoints.md § CalculationJobs.
+        # 202; poll the job until terminal, then calculate again every connection the job did
+        # not finish (GET .../connections/{id}/results shows warnNotCalculated on those)
+        # — reference/endpoints.md § CalculationJobs.
         resp = self.session.delete(f"{self.base}/projects/{project_id}/calculation-jobs/{job_id}")
         resp.raise_for_status()
         return resp.json()
@@ -220,8 +221,8 @@ def main(idea_con_path: str) -> None:
             for chk in s.get("resultSummary") or []:
                 if chk.get("skipped"):
                     continue
-                # checkValue is not a uniform 0..1 ratio (Analysis/Welds are percentages,
-                # Plates is a small ratio). Display the preformatted unityCheckMessage.
+                # checkValue is a percent, not a 0..1 ratio (for Plates the plastic strain in %,
+                # e.g. 0.0069). Display the preformatted unityCheckMessage.
                 ok = "ok" if chk.get("checkStatus") else "NOT OK"
                 msg = chk.get("unityCheckMessage") or f"checkValue={chk.get('checkValue')}"
                 print(f"    - {chk.get('name')}: {msg} [{ok}]")

@@ -25,12 +25,14 @@ Every typed `POST`/`PUT .../operations/{kind}` answers this wrapper; `common-pro
 ```json
 { "operation": { "id": 1, "name": "CUT1", "operationType": "CutBeamData",
                  "active": true, "isImported": false },
-  "issues": [ { "operationId": 2, "description": "Cannot execute the operation.",
+  "issues": [ { "operationId": 1, "description": "Cannot execute the operation.",
                 "details": "...", "severity": "error" } ],
-  "addedWithoutIssues": true }
+  "addedWithoutIssues": false }
 ```
 
-`severity` ∈ `info | warning | error | terminatedError`. Same wrapper on PUT.
+`severity` ∈ `info | warning | error | terminatedError`. Same wrapper on PUT. `issues` lists only
+this operation's own issues (its id in `operationId`); another operation's broken state does not
+appear. `addedWithoutIssues` is false whenever a warning or an error is listed.
 The server geometrically validates on add (full regeneration runs) and names most failures in
 `issues[]` — but `addedWithoutIssues: true` still does not prove geometry (see SKILL.md
 rule 3). Verify materialization.
@@ -42,7 +44,9 @@ rule 3). Verify materialization.
 - **A body without a required property is 400 naming it** (`cut` `member`/`cutBy`, `plate-cut`
   `modifiedObject`/`cutBy`, `anchor-grid` `foundationBlock`), omitted or `null` alike; nothing is
   written.
-- **Nothing is half-applied.** A refused add or update leaves the model exactly as it was;
+- **Nothing is half-applied.** A refused add or update leaves the operations as they were. Send a
+  bolt-grid's `boltAssemblyId`: a refused bolt-grid without one still adds the default assembly
+  (`M16 8.8` on EN) to a project that holds no bolt assembly. See
   which refusals still empty the stored results: `io-shapes.md` § POST
   /api/5/projects/{projectId}/connections/results. An operation the engine cannot build is not
   refused: **it is stored** and answers 200 with `addedWithoutIssues: false`. Correct it with a
@@ -52,9 +56,10 @@ rule 3). Verify materialization.
   edits, which a plate DTO cannot express, are kept — `plates.md`). Build the body from the
   typed GET of that operation, change the fields, send the whole body back.
 - **An unmodified typed GET body PUT back re-creates the operation.** The read side leaves out a
-  stored value that would fail its own validation (a weld a plate could never make, a
-  `cuttingPlane` its method never reads); everything else comes back — the catalog ids (a plate's
-  `materialId`, an added member's `crossSectionId`, a weld block's `materialId`), a layer grid's
+  stored value that would fail its own validation (a weld a plate could never make); everything
+  else comes back, `cuttingPlane` included (send it only with a member tool and `boundingBox`,
+  the one case that reads it) — the catalog ids (a plate's
+  `materialId`, an added member's `crossSectionId` when it was sent, a weld block's `materialId`), a layer grid's
   groups in `rows` (`grids.md`), a grid's `foundationBlock` — and its absence on a
   plate-to-plate contact-grid — and an added member's host (`members.md`). A plate sent with
   `materialId: 0` is stored with the project's first steel and reads back that id (`plates.md`). One case does not round-trip: a grid
@@ -85,19 +90,22 @@ rule 3). Verify materialization.
   exists in no kind at all → 404.
 - `PUT` with unknown id → clean 404 "Operation N not found in connection C."
 - Typed operations survive `/download` → re-open (`isImported` stays false).
-- Grids wire quirk: POST wrapper says `isImported: true` (typed GET then says false).
+- Grids wire quirk: the bolt- and anchor-grid POST wrapper says `isImported: true` (typed GET
+  then says false); the contact-grid wrapper says false.
   The typed GET DOES echo `geometry.userPositions` (each position gaining a `gridIndex`)
   and the catalog id `boltAssemblyId` / `anchorAssemblyId`, so a plate-defined grid — with
   explicit positions or with layers — can be read back and re-POSTed. On a plate-defined grid `coordinateSystem` reads back `null`; a
   grid stored as `definedBy: "coordinateSystem"` carries its frame back and replays (see
   `grids.md`).
-- Send a `materialId` that came from a live response, or omit it: an omitted `materialId` gives
-  the **project's first steel material** (lowest id in `GET .../materials/steel`), not the project
-  settings' default material (`materials/<code>/MaterialDefaults/*`). An unknown id is 422
-  *"Steel material with id N was not found in the project…"*.
+- Send a `materialId` that came from a live response. On a `stiffening-plate` an omitted
+  `materialId` gives the project's first steel material (send the id if it matters). On a
+  `stiffening-member` and a `negative-plate` leave it out: a sent id is only checked to exist and
+  is never read back. An unknown id is 422 *"Steel material with id N was not found in the
+  project…"*.
 - `stiffening-member` / `negative-member` POST accepts a MISSING `crossSectionId` — the
-  member defaults to an available cross-section and materializes normally. Pass `crossSectionId`
-  (a live id) only to choose a specific profile. The typed GET returns it.
+  member takes the project's first cross-section and materializes normally, but its typed GET
+  then reads `crossSectionId: 0`. Send `crossSectionId` (a live id) to choose the profile and to
+  read it back.
 - Simple desktop-authored ops of a typed kind (plate cuts, grids, welds, plates) ARE
   readable via typed GETs; desktop-authored composites — a base-plate or end-plate
   assembly — are not (generic list only, read-only, no decompose path —
@@ -135,9 +143,9 @@ each context does with a bad value:
   reported (`addedWithoutIssues: false`, *"There is no parallel edge on the second plate…"*);
   as the first it is accepted and welds every wall of the member. Qualify every operand and
   count the welds in IOM.
-- in a grid's `connectedItems` on a `{memberId}` item: **0-based over the member's plates
-  filtered to those PARALLEL to the grid's first item**, IOM order kept — not the absolute
-  export index. Derive it from the export and check the bound wall — an index one past the list
+- in a grid's `connectedItems` on a `{memberId}` item: **0-based, IOM order**. When the member
+  is the first item, the index runs over all its plates; on a later item only over those
+  PARALLEL to the grid's first item — not the absolute export index. Derive it from the export and check the bound wall — an index one past the list
   binds the last candidate silently, and a wrong parallel wall reports success; see grids.md.
 
 The grid takes its CSYS from the FIRST connectedItem — lead with a plate whose frame you
@@ -171,25 +179,26 @@ pattern anchors to the host plate's CSYS origin. Which input style reads which f
 `positioningType` ∈ `joint | onMember | onPlate`; `placementDefinition` ∈
 `rotationsOfX | lcs`; `insertPoint` (Point3D, GLOBAL), `eccentricity` (Vector3D, LOCAL),
 `angleAlpha/angleBeta/rotationRx` (rad) or explicit `axisX/Y/Z`; mount fields
-`onMemberId`, `onPlateOperationId`, `onMemberPlateIndex`, `mountType`, `mountLocation`,
-`plateEdgeIndex`, `positionX/Y`, `rotation`, `pitch`. Semantics: `members.md`.
+`onMemberId`, `onPlateOperationId` or `onPlateIndex` (one of the two; both is 422),
+`onMemberPlateIndex`, `addedMemberPlateIndex`, `mountType`, `mountLocation`, `plateEdgeIndex`,
+`positionX/Y`, `rotation`, `pitch`. Semantics: `members.md`.
 
-## The 13 DTOs (own fields; all also carry `id`, `name`, `active`, `isImported`, `operationType`; grids add `isExploded`; omit `id` on POST unless you mean the § Rules `id` semantics)
+## The 13 DTOs (own fields; all also carry `id`, `name`, `active`, `isImported`, `operationType`; bolt-, anchor- and pin-grids add `isExploded`, contact-grid has none; omit `id` on POST unless you mean the § Rules `id` semantics)
 
 | kind | DTO | own fields |
 |---|---|---|
 | `weld` | ConWeldOperation | `placement` (`edgeToSurface`\|`edgeToEdge`), `firstMemberOrPlate`, `secondMemberOrPlate`, `firstPlateEdgeIndex` (**array<int>**), `secondPlateEdgeIndex` (**plain int — array → HTTP 400**), `weld` |
 | `cut` | ConCutOperation | `member`, `cutBy` (both **required**), `cuttingMethod` (`boundingBox`\|`surface`\|`surfaceAllAround`\|`mitreCut`), `cuttingPlane` (`closer`\|`farther`), `direction` (`parallel`\|`perpendicular`), `offset` (m), `extendMember`, `websWeld`, `flangesWeld` |
 | `plate-cut` | ConPlateCutOperation | `modifiedObject` (ConCutByTarget — the plate being cut), `cutBy` (both **required**), `cuttingMethod`, `remainingPart` (ConPlateSide), `offset`, `weld` |
-| `bolt-grid` | ConBoltGridOperation | `boltAssemblyId`, `boltShearForceTransfer` (`tensionShearInteraction`\|`friction`), `connectedItems[]`, `definedBy` (`plate`\|`coordinateSystem`), `coordinateSystem`, `geometry` |
-| `anchor-grid` | ConAnchorGridOperation | like bolt-grid (`anchorAssemblyId`) + `anchorType` (`threadedRod`\|`generalAnchor`\|`hookedAnchor`\|`headedStud`\|`washerPlate`\|`reinforcement`), `anchorDiameter`, `embedmentDepth` (the embedment depth; round-trips the sent value), `hookLength`, `hookRotations[]`, `mandrelDiameter`, `headDiameter`, `headedStudMaterialId`, `reinforcementMaterialId`, `reinforcementShape` (`lShape`\|`uShape`), `washerPlateShape` (`circular`\|`rectangular`), `washerPlateSize`, `plateSide`, `foundationBlock` (**required**) |
+| `bolt-grid` | ConBoltGridOperation | `boltAssemblyId`, `boltShearForceTransfer` (`tensionShearInteraction`\|`friction`), `connectedItems[]`, `definedBy` (`plate`\|`coordinateSystem`), `coordinateSystem`, `geometry`, `slottedHoles` (a list of `{angle, sizeFactor}`; an empty list reads back `null`) |
+| `anchor-grid` | ConAnchorGridOperation | `anchorAssemblyId`, `connectedItems[]`, `definedBy`, `coordinateSystem`, `geometry`, `slottedHoles` (no `boltShearForceTransfer`) + `anchorType` (`threadedRod`\|`generalAnchor`\|`hookedAnchor`\|`headedStud`\|`washerPlate`\|`reinforcement`), `anchorDiameter`, `embedmentDepth` (the embedment depth; round-trips the sent value), `hookLength`, `hookRotations[]`, `mandrelDiameter`, `headDiameter`, `headedStudMaterialId`, `reinforcementMaterialId`, `reinforcementShape` (`lShape`\|`uShape`), `washerPlateShape` (`circular`\|`rectangular`), `washerPlateSize`, `plateSide`, `foundationBlock` (**required**) |
 | `pin-grid` | ConPinGridOperation | `connectedItems[]`, `definedBy`, `coordinateSystem`, `geometry`, `pinOriginalId` |
 | `contact` | ConContactOperation | weld-shaped without the weld: `placement`, `firstMemberOrPlate`, `secondMemberOrPlate`, `firstPlateEdgeIndex` (array), `secondPlateEdgeIndex` (int) |
 | `contact-grid` | ConContactGridOperation | `connectedItems[]`, `foundationBlock` (omit it for a plate-to-plate contact), `plateSide` |
 | `negative-member` | ConNegativeMemberOperation | `crossSectionId`, `length1`, `length2`, `mirrorY/Z`, `positioning` |
-| `negative-plate` | ConNegativePlateOperation | `shape` (`rectangular`\|`circle`\|`polygon`), `thickness`, `width/width2`, `height/height2`, `radius`, `polygonData` (string), `materialId`, `positioning` |
-| `stiffening-member` | ConStiffeningMemberOperation | `crossSectionId`, `materialId`, `length1/2`, `mirrorY/Z`, `positioning`, `weld` |
-| `stiffening-plate` | ConStiffeningPlateOperation | `plateType` (`structural`\|`negative`), `shape`, `thickness`, `width/width2`, `height/height2`, `radius`, `polygonData`, `materialId`, `plateDataId`, `positioning`, `weld` |
+| `negative-plate` | ConNegativePlateOperation | `shape` (`rectangular`\|`circle`\|`polygon`), `thickness`, `width/width2`, `height/height2`, `radius`, `polygonData` (string), `positioning`; leave out `materialId` (only checked to exist, never read back) |
+| `stiffening-member` | ConStiffeningMemberOperation | `crossSectionId`, `length1/2`, `mirrorY/Z`, `positioning`, `weld`; leave out `materialId` (only checked to exist, never read back) |
+| `stiffening-plate` | ConStiffeningPlateOperation | `plateType` (`structural`\|`negative`), `shape`, `thickness`, `width/width2`, `height/height2`, `radius`, `polygonData`, `materialId`, `positioning`, `weld`; leave out `plateDataId` (accepted, never read back) |
 | `work-plane` | ConWorkPlaneOperation | `method` (`byAngles`\|`byNormalVector`\|`byIntersection`), `relatedTo` (`joint`\|`member`\|`plate`), `memberId`, `plateId`, `plateOperationId`, `relatedMemberId`, `origin`, `normalVector`, `rotationX/Y/Z` (rad), `offsetX` (⚠️ acts ONLY for byIntersection; a nonzero value on byAngles/byNormalVector is rejected 422 *"OffsetX is only supported when Method is ByIntersection. For other methods move the plane via Origin."*; see cuts.md), `nearIntersection`, `isFatigue` |
 
 `foundationBlock` = ConFoundationBlockDto: `blockType` (`new`\|`existing`), `existingBlockOperationId`
@@ -210,8 +219,8 @@ block materializes),
 `contact-grid` (the foundation block materializes and IS exported to IOM as
 `ConcreteBlockData`; without a block it is a plate-to-plate contact of at least two distinct
 plates and creates no block), `contact` (**a contact adds one entry to the weld collection**,
-but only `export-iom` tells it from a weld: there it is a `<WeldData>` carrying the operation
-name, its `WeldType` and `ConnectedParts`. In `export-iom-connection-data` a weld entry is a
+but only the XML exports tell it from a weld: there it is a `<WeldData>` carrying the operation
+name, its `WeldType` and `ConnectedParts`. In JSON connection-data a weld entry is a
 bare `{"id": N}` with no type, so contacts can be counted there but not identified. There is
 no separate contact collection either way). `pin-grid` works: it needs **three
 distinct parallel plates** (two → 422 naming the rule), and the pin material endpoints plus
@@ -249,7 +258,8 @@ otherwise "There is no parallel edge..." → prefer the host operation's own `we
 POST .../operations/weld
 { "name": "W1", "active": true, "placement": "edgeToSurface",
   "firstMemberOrPlate":  { "operationId": 4, "plateSubIndex": 1 },
-  "secondMemberOrPlate": { "memberId": 1, "plateSubIndex": 0 },
+  "firstPlateEdgeIndex": [1],
+  "secondMemberOrPlate": { "memberId": 1, "plateSubIndex": 0 }, "secondPlateEdgeIndex": 1,
   "weld": { "kind": "continuous", "type": "doubleFillet", "size": 0.005 } }
 ```
 
@@ -276,6 +286,15 @@ put(".../operations/cut", cut)             # the body's `id` picks the target
   up, or the first operand's edge passes THROUGH the second's surface instead of lying on it; qualify
   the operand, else use the host op's integrated `weld` field, and trim a penetrating plate with a
   `plate-cut` before the weld (`welds.md` § Read this before authoring any weld).
+- `"The weld operation created no weld or contact - the selected edges do not touch along a
+  length, or the weld is not possible there. Review the welded edges."` — a `weld` or `contact`
+  whose edges meet only at a corner, or a `contact` sent without edge indexes (`welds.md`).
+- `"A weld duplicates the weld created by the operation '…' - welds in the same location prevent
+  the analysis. Remove one of them."` — a second weld on an already welded edge
+  (`welds.md` § Failure fingerprints).
+- `"A double fillet weld welds a plate lying flat on another plate - …"` — a doubler with
+  `doubleFillet`; use a single fillet (`plates.md`).
+- `"Invalid edge."` — a `firstPlateEdgeIndex` past the candidate edges; nothing is welded.
 - `"Nothing to connect"` — a grid's connected items aren't valid plates (e.g. a `{memberId}`
   item listed first). Parallel plates that merely do not overlap are not reported (`grids.md`).
 - `"Input data of generally located plate are not valid."` — a `member`-positioned plate whose

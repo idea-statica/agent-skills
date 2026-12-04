@@ -8,15 +8,22 @@ itself a JSON document** (a serialized results object), so you must parse twice:
 arr = resp.json()                 # list[str]
 data = json.loads(arr[0])         # results for the first connection
 ```
-(If a connection failed, its element is the literal string `"Results for connection {id} failed"`.)
+(If a connection failed, its element is the text `Results for connection {id} failed: <reason>`;
+test the prefix, not equality. The call still answers 200.)
 
 **Single-connection form:** `POST .../connections/{connId}/rawresults-text` takes the
-connection in the PATH (no body) and returns ONE JSON string — parse once, not twice. It also
+connection in the PATH (no body) and returns ONE JSON string, not an array — still parse twice:
+the response body decodes to a string, and that string to the results object. It also
 accepts an optional **`?loadEffectIds=`** query to compute a SUBSET of the connection's load
 effects; omit it for all of them. The same selector exists on
 `POST .../connections/{connId}/calculate` (returns a single `ConResultSummary`) and on
 `POST .../connections/{connId}/calculate-async`. The plural body-array endpoints have no such
 selector.
+
+**Reading without calculating:** `GET .../connections/{connId}/rawresults` returns the same
+results object for the last calculation — as a JSON **object**, so parse once — and
+`GET .../rawresults/load-effects[/{loadEffectId}]` returns it per load effect
+(`endpoints.md` § Reading stored results).
 
 **Answers:** the double parse · the unit convention (§"THE critical rule" — read it before you
 use a single number; it is the most common mistake here) · why multiple load effects come back
@@ -55,8 +62,8 @@ MPa / percentages for display), **raw results are unscaled**:
 > `io-shapes.md`). There the same numbers are pre-scaled and the units are NOT uniform:
 > weld/bolt/anchor `unityCheck` is already a **percent** (not a 0..1 ratio), plate
 > `maxStress` is in **MPa**, plate `maxStrain` is on a **ratio×10000** scale
-> (ε_Pl % = maxStrain / 100), and `checkResSummary.checkValue` means different things per
-> `name` (percent for Analysis/Welds/Bolts/Anchors, ratio for Plates). Raw results avoid that
+> (ε_Pl % = maxStrain / 100), and `checkResSummary.checkValue` is the raw summary value ×100, a
+> different quantity per row (`io-shapes.md` § CheckResSummary). Raw results avoid that
 > inconsistency — everything is SI + ratios. Prefer raw results when you need numeric
 > values you control the scaling of; prefer `unityCheckMessage` from the simplified
 > endpoints when you just want a display string that matches the app.
@@ -108,19 +115,20 @@ plain text `Results for connection {id} failed: …` — check for that sentence
 >
 > **The check:** group any element collection by `loadCase` and count the distinct values. More
 > than one means you are holding a digest, not per-LE results; compare that set against the
-> active LEs to see which ones vanished. To get a specific LE's numbers, isolate it —
-> `?loadEffectIds=` on the calculating endpoint, or read `forcesAllLoadCases` (below).
+> active LEs to see which ones vanished. To get a specific LE's numbers, read it with
+> `GET .../rawresults/load-effects/{loadEffectId}` after one calculation of all of them (way 1
+> below), or read `forcesAllLoadCases` (below).
 - **Per-LE FORCES ARE available via `forcesAllLoadCases`** (on bolts, anchors and pins —
   **not on welds**; in a fatigue analysis it read `null` on every bolt and anchor row, the
   regular `bolts` / `boltsAnchor` rows too):
   a dict **keyed by load-effect id** → force array with layout `[n, qy, qz]` in N (axial,
   shear-y, shear-z; a pin's `n` is always 0). The keys are **JSON strings** (like every
   id-keyed object here), so index by `"2"`, not `2`; map the id to a name via
-  `GET .../load-effects`. This is the only place per-LE detail survives — and it is complete:
+  `GET .../load-effects`. Within the envelope this is the only per-LE detail, and it is complete:
   it holds every LE's force, including those the envelope discards, equal to an isolated run of
   that LE. **So you do NOT need one run per LE to get fastener forces.**
-- **Welds have no per-LE forces.** Their `forcesAllItems` belongs to the row's governing LE
-  only (`welds` table below); a weld reading for another LE needs a `?loadEffectIds=` run.
+- **Read a weld under another LE from its per-LE result**; in the envelope its `forcesAllItems`
+  belongs to the row's governing LE (`welds` table below).
 - **Timber bolts (`boltCheckResDataTimbers`) carry six values per load effect in
   `forcesAllLoadCases`**, for the bolt segment at the steel plate only. The first three are
   `[n, qy, qz]` in N as above (the shear resultant `hypot([1],[2])` equals `boltShearForce`); the
@@ -132,32 +140,37 @@ plain text `Results for connection {id} failed: …` — check for that sentence
   these equal isolated runs exactly. You CANNOT rebuild `unityCheckShear`,
   `interactionTensionShear` or `maxUnityCheck`: those need code-dependent intermediate
   coefficients (`bearingCoeff`, `alpha_b_Shear_EN`, reduction factors) that the row exposes only
-  for the governing LE. A per-LE *utilisation* matrix therefore needs one `?loadEffectIds=` run
-  per LE.
-- **Consequence:** raw results are an envelope, NOT a full LE × element matrix. Plate
+  for the governing LE. A per-LE *utilisation* matrix comes from the per-LE reads (way 1 below).
+- **Consequence:** the envelope is NOT a full LE × element matrix. Plate
   stresses/strains, weld checks, concrete-block and base-plate-shear checks are reported only
-  for the governing LE. To evaluate a specific LE on its own, use one of the three ways below.
+  for the governing LE. To evaluate a specific LE on its own, use one of the ways below.
 - **Compare plates across load effects by `maxStrain`, not `maxStress`.** Once a plate yields, its
   stress climbs only along the hardening slope (E/1000, a couple of MPa per percent of plastic
   strain), so the stress barely separates load effects that the strain tells clearly apart.
 - To pick the worst element in a group, sort by `maxUnityCheck`. `calculate-load-extremes`
   can pre-reduce the active set to only the critical load effects.
 
-> **Isolating one LE — three ways, in order of preference.**
-> 1. **`?loadEffectIds=`** on `calculate` / `calculate-async` — solves only the listed LEs and
+> **Isolating one LE — four ways, in order of preference.**
+> 1. **Read it from the last calculation** — calculate once with every LE you need, then
+>    `GET .../rawresults/load-effects/{loadEffectId}` (or `.../results/load-effects/{id}` for the
+>    detailed results). Each read equals calculating that LE alone, and nothing is solved
+>    again; an LE the last calculation left out is 422 (`endpoints.md` § Reading stored
+>    results).
+> 2. **`?loadEffectIds=`** on `calculate` / `calculate-async` — solves only the listed LEs and
 >    leaves the stored model untouched. It overrides `active`: an LE that is active but not
->    listed stays uncalculated. It applies per request and leaves no state behind
->    (calculations on one project still queue — `endpoints.md` § Calculation).
+>    listed stays uncalculated. The selector is not sticky, but the subset run becomes the
+>    connection's stored results, so way 1 then reads only those LEs (calculations on one
+>    project still queue — `endpoints.md` § Calculation).
 >    **A report does not keep the subset**: it shows the active load effects and stores that run
->    (`endpoints.md` § Report), so `results` read after a report reflects all of them again. For a report of a subset, use the active flags (way 2).
-> 2. **`active:false`** — both `POST` and `PUT .../load-effects` honour it; the flag reads back
+>    (`endpoints.md` § Report), so `results` read after a report reflects all of them again. For a report of a subset, use the active flags (way 3).
+> 3. **`active:false`** — both `POST` and `PUT .../load-effects` honour it; the flag reads back
 >    on both GETs, `calculate` skips that LE, and the flag survives a `download` → re-`open`
 >    round-trip. Mutates the stored model, so restore the flags
 >    afterwards. Note there is **no `PUT .../load-effects/{id}`** (405) — the collection form
 >    `PUT .../load-effects` takes the whole LE object and its `id` field selects the target.
 >    **Send ONE object, not an array**: despite the collection-shaped path, an array body is
 >    a 400 deserialization error. To toggle several, PUT them one at a time.
-> 3. **`DELETE`** the others — destructive, needs a throwaway copy. Only when you also want the
+> 4. **`DELETE`** the others — destructive, needs a throwaway copy. Only when you also want the
 >    LEs gone.
 >
 > `POST .../load-effects/calculate-load-extremes` also rewrites `active`, but it decides for
@@ -312,15 +325,15 @@ of bisecting amplitudes:
 
 1. `PUT .../settings` — `calculationCommon/Checks/Shared/LimitPlasticStrain` to ~`1e-4`
    (and `…/LimitPlasticStrainForHighStrengthSteel` alongside it),
-   `calculationCommon/Analysis/AnalysisGeneral/Shared/StopAtLimitStrain` **and**
-   `…/Member_StopAtLimitStrain` to `true`. Raise
-   `…/Member_NumberOfLoadSteps` (default **10**, i.e. 10 % granularity) for a finer read.
+   `calculationCommon/Analysis/AnalysisGeneral/Shared/StopAtLimitStrain` to `true` — the only
+   stop setting a connection reads (`Member_StopAtLimitStrain` and `Member_NumberOfLoadSteps`
+   do not change a connection's run).
 2. Apply a load deliberately far too large and solve.
 3. `analysis[*].appliedLoadPercentage` is now the fraction the ramp reached; **first-yield
    magnitude = applied magnitude × that fraction**. One solve per component, no search.
 
 An elastic state returns `1.0` (the solver does not intervene); an overloaded one returns the
-fraction reached. Restore the real `LimitPlasticStrain` and turn the stops off afterwards — the
+fraction reached. Restore the real `LimitPlasticStrain` and turn `StopAtLimitStrain` off afterwards — the
 lowered limit is not the model's.
 
 Two cautions. The scaled-down magnitude is derived from a run that had *already yielded*, where
@@ -371,7 +384,8 @@ stopped before the design load; the results of that load effect are its last con
 
 **It is not in the summary.** `POST .../calculate` returns `ConResultSummary`, whose schema
 is closed (`id`, `passed`, `resultSummary[]`) and carries no multiplier; the detailed
-`POST .../connections/results` has none either. `rawresults-text` is the only channel.
+`POST .../connections/results` has none either. `rawresults-text`, or `GET .../rawresults` for the
+last calculation, carries it.
 
 Useful because the factor cannot be extrapolated from a `stress_Strain` run: a utilisation
 u does NOT imply a 1/u reserve — plastic redistribution makes the real factor different. One `total_Design` calculate answers
@@ -387,8 +401,8 @@ The sibling field `criticalLoadCoeff` reads `0.0` on every entry — do not use 
 
 **Concept: a stress range between the reference load effect and ONE other load effect, never an
 envelope across load effects.** The desktop works the same way: after one calculation the engineer
-switches between load effects and reads each one against the reference. The values are nominal
-stress ranges, the input to a code fatigue assessment (S-N curve, detail category); there is no
+switches between load effects and reads each one against the reference. The values are stress
+ranges, the input to a code fatigue assessment (S-N curve, detail category); there is no
 resistance, damage ratio or number of cycles. So every fatigue entry carries `checkStatus:false`,
 `limitCheckStatus:true` and `maxUnityCheck:0.0`, also on a connection whose `calculate` reports
 `passed:true`. Read the stresses, not the flags.
@@ -400,16 +414,20 @@ resistance, damage ratio or number of cycles. So every fatigue entry carries `ch
   `"Reference"`, and deleting it passes the role to the next one.
 - **A call without a selection returns the reference against the LAST calculated load effect**
   (the highest id). The load effects in between are not part of that result.
-- **To read load effect x, calculate the pair**:
+- **To read load effect x, calculate once and read x**: `GET .../rawresults/load-effects/{x}` or
+  `GET .../results/load-effects/{x}` gives x against the reference, identical to calculating the
+  pair alone, and the list routes give every load effect against the reference from the same one
+  calculation. Which ids they take: `endpoints.md` § Reading stored results.
+- **Or calculate the pair alone**:
   `POST .../connections/{connId}/rawresults-text?loadEffectIds=<reference>&loadEffectIds=<x>`, or
   `calculate` with the same query followed by `results`. The order of the ids does not matter, the
-  active flags stay untouched, and the values equal the desktop's for x. One run per load effect.
+  active flags stay untouched, and the values equal the desktop's for x.
 - **A fatigue calculation needs at least two load effects.** With one alone (through the subset or
   the active flags) the call still answers 200 but carries *"More than one load effects should be
   defined"* in place of results: `calculate` as a `passed:false` Analysis row, `rawresults-text`
   as a message string instead of the JSON object.
 - Deactivating every load effect above x (`active:false`, `PUT .../load-effects`) gives the same
-  pair but changes the stored model; prefer the subset for results. **For a report of load effect
+  pair but changes the stored model; prefer the per-load-effect reads (or the pair run) for results. **For a report of load effect
   x, use the active flags**: a report shows the active load effects and does not reuse a subset run.
 
 **The ranges hold only while the plates stay elastic under the fatigue actions** (high-cycle
@@ -426,14 +444,17 @@ Back up its content first if you need it again. To make a new load effect the re
 |---|---|---|
 | `fatigueChecks` | Weld sections: a plate section placed next to each weld, 1.5 x the leg size from the weld toe; per weld the more stressed section | `normalStress` = σ_max with `shearStress` = the τ at the same point; `shearStress2` = τ_max with `normalStress2` = the σ at the same point |
 | `fatigueSectionsChecks` | Fatigue sections: user-defined sections, made with a `work-plane` operation | the same four fields |
-| `fatigueWelds` | Welds | `maxEquivalentStress` = σ_wf,max with `taux` = the τ_wf at the same point; `tauxwf` = τ_wf,max with `sigmawf` = the σ_wf at the same point |
+| `fatigueWelds` | Welds | `maxEquivalentStress` = σ_wf,max with `taux` = the τ_wf at the same point; `tauxwf` = τ_wf,max with `sigmawf` = the σ_wf at the same point; per weld only; `weldStressDiagram` is empty |
 | `fatigueBoltChecks` / `fatigueAnchorChecks` | Bolts / Anchors | `normalStress` = Δσ (tension force / tensile stress area), `shearStress` = Δτ (shear force of the most loaded shear plane / shear area) |
 
 Which groups populate depends on the components present: e.g. a base plate with anchors fills
 `fatigueChecks` (weld/plate stress ranges) and `fatigueAnchorChecks`, and leaves the groups for
 components it does not have `{}`.
 
-`fatigueChecks` (per weld/plate joint, keyed by opaque per-joint ids that need not be contiguous or 1-based):
+`fatigueChecks` (per weld/plate joint, keyed by opaque per-joint ids that need not be contiguous or 1-based). Its rows are
+the desktop's *Weld sections* table: Item = `name`, Edge = `joinedItemName`, Section = `plateName`, Th =
+`designedThickness`, L = `length`, σ_max = `normalStress`, τ = `shearStress`, τ_max = `shearStress2`, σ =
+`normalStress2`, Elastic = `limitCheckStatus`:
 | Field | Unit / meaning |
 |---|---|
 | `plateName` / `joinedItemName` | names of the plate and the joined item the weld line belongs to |
@@ -446,7 +467,7 @@ components it does not have `{}`.
 | `stressDiagram` / `stressDiagramTau` | `[[position_m, stress_Pa], ...]` polylines of the normal / shear stress range along the section (position in **m** from 0 to `length`), already relative to the reference |
 | `plateUID` | list of int, internal plate ids this check touches |
 | `originId` | double, internal reference id |
-| `sectionLine` | list of `["x,y,z", "x,y,z"]` global-coordinate string pairs — the two endpoints of the weld line, **m** |
+| `sectionLine` | list of polylines, each a list of `"x,y,z"` global-coordinate strings, **m**; a straight section is one polyline of two points |
 
 `fatigueAnchorChecks` (per anchor, one entry per anchor):
 | Field | Unit / meaning |
@@ -530,7 +551,7 @@ Detailed results are the place for *values* (stress, resistances, thicknesses); 
 results are the place for *identity*.
 
 ## Practical reading checklist
-1. Parse twice (array element → `json.loads`).
+1. Parse twice (`rawresults-text`: array element → `json.loads`); `GET .../rawresults` once.
 2. Skip empty groups (`{}`) and summary rows whose `checkValue == -1.0`.
 3. Convert for display: stress `/ 1e6` → MPa, length `* 1000` → mm, force `/ 1000` → kN,
    ratio `* 100` → %.

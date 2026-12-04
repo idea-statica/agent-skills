@@ -4,6 +4,41 @@ All notable changes to the `ideastatica` plugin. Versions follow
 [Semantic Versioning](https://semver.org/); see `MAINTAINING.md` at the repository root for
 what each part of the version means here.
 
+## 1.2.0 - 2026-12-04
+
+- `connection-api` covers the Connection REST API service 26.1.2 (`/api/5`).
+- `connection-api`: reading results again without recalculating. The agent reads the stored
+  results of the last calculation, for the whole connection or for one load effect, in the
+  checked or the raw form, and tells a connection that was never calculated from one that
+  passed. For fatigue, one calculation now gives the result of every load effect.
+- `connection-api`: welds. The service refuses a weld with an edge index or a size it cannot
+  build and names the field, and warns about a weld that duplicates another or builds nothing.
+  The skill tells the agent what each answer means. A weld read from the IOM export now carries
+  its line and its intermittent pattern, and an IOM import keeps both.
+- `connection-api`: load effects. Adding or changing a load effect answers with the load effect
+  as stored, loads given as a percentage are fractions of the plastic resistance, and adding,
+  moving or removing a member keeps the member loadings in step.
+- `connection-api`: anchor types and anchor materials per design code, and a code conversion
+  refused when the target code does not offer an anchor type the model uses.
+- `connection-api`: before writing back a cut made in the desktop application, the agent takes
+  its member extension from the IOM export, so the round trip keeps the cut's geometry.
+- `connection-api`: every error answers in the same problem-details form.
+- `connection-api`: corrections. The agent reads a weld's type, size and line from the
+  connection-data export as XML, which carries every weld; the full IOM export leaves out the
+  welds of an operation that cuts a member. It names a new connection with the `name` query
+  parameter, treats a template's member list as a selection rather than an order, and calculates
+  again after a refused write that emptied the stored results.
+- `connection-api`: the live view finds the desktop application of a service whose build number
+  ends below 1000 (for example `26.1.0.0404`); it compared the two versions in different forms.
+- `connection-api`: a second round of corrections, each measured against the service and checked
+  against what the desktop application offers. Among them: a summary `checkValue` is a percent on
+  every row (for plates the plastic strain); deleting the load effects keeps those a capacity-design
+  or horizontal-tying analysis stores; a template applied after another, or whose keys collide,
+  renames every parameter it brings; a member PUT without `isContinuous` makes the member an ended
+  one; a weld of size 0 takes its size from the plates, unrounded; polar grids are authored by
+  angle; and the field tables say which values to send where the service accepts more than the
+  desktop offers.
+
 ## 1.1.1 - 2026-11-27
 
 - `connection-api`: on which face of a column base plate the concrete block goes. A column that

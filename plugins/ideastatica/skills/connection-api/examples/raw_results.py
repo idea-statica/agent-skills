@@ -57,7 +57,7 @@ class ConnectionApi:
 
     def raw_results(self, project_id: str, ids: list[int]) -> list[dict]:
         # Returns array<string>; each element is itself a JSON document (CheckResultsData)
-        # — or the literal "Results for connection {id} failed".
+        # — or the text "Results for connection {id} failed: <reason>".
         r = self.session.post(
             f"{self.base}/projects/{project_id}/connections/rawresults-text", json=ids
         )

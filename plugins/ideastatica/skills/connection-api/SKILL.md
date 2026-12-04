@@ -285,9 +285,8 @@ codes and what happens to edits made in the window: `reference/live-view.md`.
     row — READ it, then look the message up in `reference/diagnostics.md`**, which maps each
     one to its likely cause and tells you when to fall back on bisection (toggle operations
     `active: false` until the summary comes back).
-11. **A member's outer extent (bbox) is NOT an operation-success signal.** IDEA re-measures
-    the modeled shell length from the LAST operation (free end re-extends 1.25 × section
-    height past a cut face). Judge cuts by voids/cut faces, adds by new groups/IOM counts.
+11. **A member's outer extent (bbox) is NOT an operation-success signal.** IDEA prolongs the
+    member's free end past the farthest point of the operations that modify it. Judge cuts by voids/cut faces, adds by new groups/IOM counts.
     And when probing placement/frame semantics, test OFF-AXIS (a test anchored to a randomly
     rotated reference) — a global-aligned test can't distinguish "field ignored" from
     "field acts in another frame", and a plane parallel to a member cuts as a silent no-op.
@@ -396,7 +395,7 @@ Keyed on the question you actually have, not on how the docs are organized.
 - **Member**: `POST .../connections/{id}/members`, body ConMember. First member added
   becomes the bearing member. Honored on add: `name`, `crossSectionId`, `isContinuous`,
   `connectedBy` (`"begin"`/`"end"` lowercase), `mirrorY/Z`, `model`, `position`
-  (radians + metres). Geometry change = read member, mutate, `PUT .../members` (full
+  (radians + metres), `stiffnessAnalysis` only together with `position` or `model`. Geometry change = read member, mutate, `PUT .../members` (full
   object, `id` selects target). Details: `reference/members.md`.
 - **Copy is a DEEP copy** (`POST .../connections/{id}/copy`, no body) — inherits ALL
   members/operations. To build separate joints in one project, `POST .../connections?name=<name>`

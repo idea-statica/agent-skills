@@ -75,9 +75,10 @@ anchors:
   Lead with an item whose CSYS you CONTROL — for an end-plate joint that's your end
   plate (a plate operation you authored), not a member plate whose local axes are
   engine-internal.
-- **`plateSubIndex` on a `{memberId}` item = index into that member's plates FILTERED
-  to those PARALLEL to the first item's face, IOM order preserved.** It is NOT the
-  absolute IOM plate index. To derive it invariantly: from `export-iom-connection-data`
+- **`plateSubIndex` on a `{memberId}` item is 0-based in IOM order. When the member is the
+  first item, it runs over all its plates; on a later item, over that member's plates FILTERED
+  to those PARALLEL to the first item's face.** On a later item it is NOT the absolute IOM
+  plate index. To derive it invariantly: from `export-iom-connection-data`
   take the member's `plates[]`, keep only those whose normal is parallel to the leading
   plate's normal, and among those pick the one on the **SAME SIDE** as the leading plate
   (the wall the end plate actually faces, not the opposite one), then use its 0-based
@@ -178,7 +179,8 @@ Compute any pattern yourself and hand over XY — the universal, unambiguous met
   layout. **Send `rows` for a layer with more than one group**, every group a list; send `values`
   and `rows` together only when they describe the same layout. A contradiction (*"Grid positions:
   Values and Rows describe different layouts…"*), `repeatCount` ≤ 0 or a `null` entry inside a
-  group is **422**; a `null` in place of a whole group is dropped at 200. Decode a grid you did not
+  group is **422**; a `null` in place of a whole group is stored as an empty group (the GET
+  echoes `[]`) and adds no line. Decode a grid you did not
   author from the IOM positions.
 - Values are signed coordinates from the host plate's CSYS origin, not sizes (same principle
   as plate width/width2) — center the plate CSYS so a ± pair lands symmetric on the plate.
@@ -196,9 +198,11 @@ Compute any pattern yourself and hand over XY — the universal, unambiguous met
 - **`radii` and `angles` are `ConGridPositions` objects, the same shape as the layer fields** —
   `"radii": {"values": [0.08, 0.15]}`, not a bare array. Only `polarCounts` is a plain list of
   ints (`[4, 8]`).
-- `polarInput:"byAngle"` + `angles` (radians) → exactly one bolt per listed angle.
-- `polarInput:"byCount"` — `polarCounts` is CONTEXT-derived, not literal (same value →
-  different counts on different host plates; `[4,8]` → 8+8=16). Read the result from IOM.
+- Send `polarInput: "byAngle"` with `angles` (radians), the desktop's only polar input: one
+  fastener per listed angle. Under `byCount` the fastener count does not follow `polarCounts`
+  (stored and echoed only).
+- `angles` values are a chain like `radii`: each value is added on (`[0, 0.7854, 0.7854]` →
+  0°, 45°, 90°); separate groups in `rows` are absolute.
 - `radii` are CUMULATIVE: `{"values": [0.08, 0.15]}` → rings at 0.08 and 0.23.
 
 ### Grid frame
@@ -228,9 +232,9 @@ Two frames, and the choice decides where the pattern's origin sits.
   save + reopen preserves all four. **To author a grid yourself, use `definedBy:"plate"`.**
 
   **`definedBy`, `coordinateSystem` and `isExploded` sit at the ROOT of the operation, not
-  inside `geometry`** — nested, they are silently dropped and the POST answers 200 with
-  `addedWithoutIssues: true` having stored `definedBy: null`, which reads exactly like the gate
-  failing to fire. A wrong shape is not dropped the same way: `topLayers`, `leftLayers`,
+  inside `geometry`** — nested, they are silently dropped: the POST answers 200 with
+  `addedWithoutIssues: true` and the grid is stored as `definedBy: "plate"`,
+  `isExploded: false`. A wrong shape is not dropped the same way: `topLayers`, `leftLayers`,
   `radii` and `angles` are `ConGridPositions` = `{"values": [...], "rows": [[...]]}`, and a bare
   array in their place is not bound — the request is refused with HTTP 400 and nothing is
   stored. **Read the typed GET back before believing any grid result.**
@@ -336,9 +340,8 @@ model uses.
   `POST /projects/import-iom-file`) also works if you already have an IOM; how the import sets a
   new block's height: `io-shapes.md` § POST /api/5/projects/import-iom-file.
 - **`plateSide` picks WHICH FACE of the host plate the block is built on** — send it whenever
-  the grid carries a `foundationBlock`. Values are `lowerSide` · `upperSide` · `bothSides` ·
-  `center` · `default` (`default` reads back as the side it resolved to); a value from the plate
-  `location` vocabulary (`leftSide`/`rightSide`) is refused with a bare **HTTP 400**.
+  the grid carries a `foundationBlock`. Send `lowerSide` or `upperSide`, the only sides the
+  desktop offers for a block; omitted is `lowerSide`. A value from the plate `location` vocabulary (`leftSide`/`rightSide`) is refused with a bare **HTTP 400**.
 
   It is read against the **plate's own normal**, not the member's axis, so re-orienting the
   plate takes the block with it — and which of the two names is correct therefore depends on
@@ -390,21 +393,23 @@ model uses.
   0.03 lowers it by 30 mm). A free stiffening-plate binds the grid fine.
   **An existing block is shared between grids — send
   `"foundationBlock": {"blockType": "existing", "existingBlockOperationId": N}`** with `N` the
-  id of an EARLIER operation that created the block, and no definition values: both grids
+  id of an EARLIER, active operation that created the block, and no definition values: both grids
   then share one block in the IOM export (no new `concreteBlocks[]` entry). Each mistake is a
   422 that names it and stores nothing:
   - no `existingBlockOperationId` → *"An existing foundation block requires
     ExistingBlockOperationId — the operation that produced the block."*;
-  - an id that is not an earlier block-creating operation →
+  - an id whose operation creates no block →
     *"FoundationBlock.ExistingBlockOperationId 999 does not identify a concrete block. …
     Operations before operation 25 that create a concrete block: 5."* (the list is the valid
     set);
+  - a block created by this or a later operation → *"… does not come before this grid …"*;
   - a definition field with a value — a non-zero height, offset, material or mortar thickness,
     a transfer other than `friction`, a contact other than `direct`, a lug →
     *"… apply to a new foundation block only; an existing block takes them from the operation
     that produced it."*;
   - `existingBlockOperationId` on a `new` block → *"FoundationBlock.ExistingBlockOperationId
     applies to an existing block only; a new block is defined by its own fields."*
+  An inactive operation's id is not refused: it is stored at 200.
   The typed GET of a grid on an existing block returns the definition fields as zeros (and
   `friction` / `direct`); that body PUTs back unchanged. (plates.md's `concreteBlockIndex` takes
   the same kind of value.)

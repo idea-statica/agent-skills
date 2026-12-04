@@ -1,8 +1,9 @@
 # Cuts, work planes, negative volumes
 
 `member` = what gets cut; `cutBy` = the tool. Judge every cut by VOIDS/CUT FACES in the
-presentation scene (or part counts), never by bbox — the modeled shell length re-extends
-1.25 × section height from the new cut face, so bboxes move for unrelated reasons.
+presentation scene (or part counts), never by bbox — the member's free end is prolonged past
+the farthest point of the operations that modify it (`members.md`), so bboxes move for
+unrelated reasons.
 **Test PRE/POST**: first model target + tool WITHOUT the cut and verify they actually
 overlap (bbox screen + visual — an I-shaped tool can bbox-overlap while the target
 passes between its flanges), then add the cut and diff.
@@ -35,8 +36,9 @@ a cutting tool → `members.md` · which fields apply per `cutBy.kind` → `fiel
   offer it there either).
 - `surfaceAllAround` — dissects the member at EVERY intersection with the tool's
   plates: pieces inside solid walls removed, pieces in interior voids SURVIVE as
-  separate parts. The ONLY method that engages on a continuous/through member (punches the
-  tool's cross-section through it).
+  separate parts. The ONLY method that cuts a continuous/through member when another member is
+  the tool (punches the tool's cross-section through it); with a work plane it does not
+  (`members.md` § `connectedBy` + `isContinuous`).
 
   **Do not quote a piece count — derive it.** What the dissection leaves is a function of how
   deep the member has penetrated AND of the angle it meets the section at, so a piece count
@@ -149,7 +151,8 @@ a cut writes `false` and changes its geometry, so before writing a desktop cut b
 `extendMember` from `<ExtendBeforeCut>`.
 
 **Do NOT confuse it with the automatic prolongation.** The far end (unchanged by the flag)
-comes from the model prolonging a member past its last MODIFYING operation — see
+comes from the model prolonging a member past the farthest point of the operations that modify
+it — see
 *"Member length is NOT yours to read"* in members.md. Reading that end as extend's doing is
 exactly the misreading to avoid.
 
@@ -161,8 +164,8 @@ exactly the misreading to avoid.
   volume, keeps BOTH outer stubs), `stiffeningMember` — which keeps the side away from the
   joint, where member forces are applied, and differs from the other tools in two ways:
   `cuttingPlane:"closer"` acts at the tool's FARTHER face (inverted/ignored for this
-  tool kind), and the member does NOT re-extend by the modeled shell length after
-  this cut (unlike every other cut).
+  tool kind), and the prolongation does not follow this cut (unlike every other
+  cut).
 - Plate-family `cutBy` kinds need **`plateSubIndex`**; omitting it or sending `0` is refused
   with HTTP 422 naming the field. **The base differs by kind:**
   - `plateOfOperation`: 1-based — send `1` for the operation's first sub-plate.
@@ -207,12 +210,12 @@ survivor back. `mitreCut` also reads `cutBy.remainingPart`, with the same labels
 it has NO effect: the survivor is always the part **AWAY from the node** — that is the end
 where forces and boundary conditions are applied, and it is also the end the model prolongs
 for FEM-discontinuity clearance (members.md), so keeping the node side would contradict both.
-- **`remainingPart` does not select a side for a PLATE tool.** Cutting an added member by
-  a plate dissects it: the slice inside the plate's thickness is removed and every
-  remaining piece survives as its own part. Cut a two-sided added member (length1 AND
-  length2) at both ends by plates and you get three parts whatever you set
-  `remainingPart` to. **To keep one side, cut by a work plane**, where `remainingPart`
-  does choose the survivor. The begin/end labels track the ADDED member's own axis
+- **`remainingPart` does not keep one side for a PLATE tool.** Cutting an added member by
+  a plate dissects it: the slice inside the plate's thickness is removed and the remaining
+  pieces survive as their own parts. Cut a two-sided added member (length1 AND length2) at
+  both ends by plates and you get three parts; `begin` and `end` still give different
+  results, so read the survivor back. **To keep one side, cut by a work plane**, where
+  `remainingPart` does choose the survivor. The begin/end labels track the ADDED member's own axis
   (`begin` cuts off the `length1` end); confirm the survivor by its end faces in the scene.
 
 ## work-plane
@@ -225,14 +228,13 @@ the reliable way to TEST where a plane is (the member's end lands exactly at it)
 INTERSECTS the body.** A plane that misses the member cannot trim it, so two positions that
 both miss will agree with each other and prove nothing. Deactivate the cut, read the member's
 own span, and place the plane inside it.
-**And do not judge by the member's extent** — the model prolongs it past the last modifying
-operation by design (members.md), so the free end moves with the plane by the same amount
+**And do not judge by the member's extent** — the model prolongs it past the farthest point of
+the operations that modify it, by design (members.md), so the free end moves with the plane by the same amount
 whether or not the cut does what you meant. Judge a cut by cut faces/parts, never by bbox.
 
 **Omitted, `origin` is (0,0,0) and `normalVector` (0,0,1) in the `relatedTo` frame** — with
 `relatedTo:"joint"` a plane sent with neither is horizontal through the node. Send only the fields of the chosen method:
-how `rotationX/Y/Z` under `byNormalVector` or `byIntersection`, and `normalVector` under
-`byAngles`, are treated is not specified.
+`byNormalVector` ignores `rotationX/Y/Z`, and `byAngles` ignores `normalVector`.
 
 - `method:"byNormalVector"` — the reliable mode. `relatedTo:"joint"`: origin +
   normalVector GLOBAL; `relatedTo:"member"`: both in the referenced member's LOCAL CSYS.
@@ -244,10 +246,12 @@ how `rotationX/Y/Z` under `byNormalVector` or `byIntersection`, and `normalVecto
   member → silent no-op cut. **Use `plateOperationId` (a plate-creating op id — what the
   GUI stores for Origin=Plate).** The sibling field `plateId` (internal IOM plate id)
   is REJECTED on POST with HTTP 422 — use `plateOperationId`.
-- `method:"byAngles"` — with `relatedTo:"joint"` the base normal before rotation is **global Z**. To cut, the
-  rotation must lean the normal into the member's axis; a rotation leaving the plane
-  parallel is correctly rejected ("The cutting plane is parallel to beam") — for a beam
-  along +X only `rotationY` cuts; this is geometry, not a bug.
+- `method:"byAngles"` — rotates from **global Z** with `rotationX`/`rotationY`
+  (`relatedTo:"joint"`), from the member's x axis with `rotationY`/`rotationZ` (`member`), or
+  from the plate normal with `rotationX`/`rotationY` (`plate`); send only that pair. To cut,
+  the rotation must lean the normal into the member's axis: a plane left parallel to the member
+  is accepted, and a cut by it is 200 with `addedWithoutIssues: false` (*"The cutting plane is
+  parallel to beam …"*) — for a beam along +X under `joint` only `rotationY` cuts.
 - `method:"byIntersection"` — **member × member ONLY** (GUI: Member + Related member +
   Offset X + Near intersection; no plate option exists). `memberId` +
   `relatedMemberId`: plane lands ⊥ on the member at the NEAR intersection of its axis

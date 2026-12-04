@@ -298,10 +298,10 @@ every design code:
 
 | type sent | rows per weld in `checkResWeld` *and* in detailed `welds` | stored in IOM as |
 |---|---|---|
-| `doubleFillet` | **2** | `doubleFillet` |
-| `filletFront` / `filletRear` | 1 | `fillet` or `filletRear` — the engine picks the side per geometry |
-| `cjp` | 1 | `bevel` |
-| `pjp` | 1 | `pjp` or `pjpRear` |
+| `doubleFillet` | **2** | `DoubleFillet` |
+| `filletFront` / `filletRear` | 1 | `Fillet` or `FilletRear` — the engine picks the side per geometry |
+| `cjp` | 1 | `Bevel` |
+| `pjp` | 1 | `PJP` |
 
 The two rows of a double fillet share the **same weld id** — one carries the plate name, the
 other `name: ""` — with slightly different `unityCheck` (typically a fraction of a percent apart). So a row count
@@ -327,11 +327,9 @@ IOM `welds[]` stays one entry per weld either way; count there.
   force. Where the desktop does not offer PJP the engine still produces a check; the clause
   it applies is not documented, so confirm the number against that code's standard before
   relying on it.
-- **Rear-side PJP cannot be requested, only observed.** `pjpRear` is not in the enum and
-  sending it returns HTTP 400. On read the engine labels the two sides of one weld set
-  separately — a `pjp` request comes back as `pjp` plus `pjpRear`, a `filletFront` request
-  as `fillet` plus `filletRear` — but that label is the engine's own, not a value you
-  chose. Match on the base name to group the two sides.
+- **Rear-side PJP cannot be requested.** `pjpRear` is not in the enum and sending it returns
+  HTTP 400. The side of a fillet in IOM is the engine's own label — a `filletFront` request can
+  read back as `FilletRear` — not a value you chose.
 - `filletFront`/`filletRear` — single-sided fillet (side taken along the welded edge
   direction, GUI right/left); `doubleFillet` — both sides. Fillets are laid from the
   side of the plate; **GUI fillet size maps 1:1 to wire `size`** (10 mm → 0.01).

@@ -30,20 +30,23 @@ volume does → `cuts.md` · full load-effect and material request shapes → `i
   member occupies `[−length1, +length2]` on its own axis, so a **negative value flips that
   end to the other side** rather than shortening in place: `0.4 / −0.1` gives a 0.3 m member
   lying entirely on the `−` side, never touching the insert point, and `−0.4 / +0.1` gives
-  the same span on the `+` side. The only refused case is the two ends coinciding (`0 / 0`,
-  `0.33 / −0.33`) → HTTP 200 with `addedWithoutIssues: false` and "Input data of Stiffening
-  member (or Negative volume member) are not valid.", nothing added to the model. Both values
+  the same span on the `+` side. Send two different ends: coinciding ends (`0 / 0`,
+  `0.33 / −0.33`) on `joint` are stored as clean (`addedWithoutIssues: true`) with NaN axes in
+  IOM, as in the desktop; on `onMember`, `0 / 0` is stored with the issue *"Input data of
+  Stiffening member (or Negative volume member) are not valid."* and nothing is built. Both values
   round-trip on GET with their sign, so read them as coordinates, not as lengths.
 - **An omitted `positioning` defaults to `joint`.** Leaving the block out, or sending `null`,
   answers 200 on `stiffening-member` and `negative-member` and the typed GET returns
   `positioningType: "joint"` — the same default the plate siblings apply. A block that is
   present but has no `positioningType` (`{}`) is **422** *"Positioning.PositioningType is
-  required: set it to joint, onMember or onPlate…"*.
+  required: set it to one of joint, onMember, onPlate. Omit the whole positioning block to place
+  the member at the joint."*
 - Angle triple is a proper Euler set with names SHUFFLED vs ConMemberPosition:
-  `angleAlpha` = azimuth (↔ betaDirection), `angleBeta` = pitch into +Z (↔ gamaPitch;
-  90° → vertical), `rotationRx` = section roll (↔ alphaRotation). Compose independently.
-- `placementDefinition:"lcs"` with explicit `axisX/Y/Z` is honored directly — the
-  predictable alternative.
+  `angleAlpha` = azimuth (↔ betaDirection), `angleBeta` = pitch with the opposite sign to
+  a ConMember's `gamaPitch` (`+π/2` points the axis to −Z, `−π/2` to +Z), `rotationRx` = section roll (↔ alphaRotation). Compose independently.
+- With `placementDefinition: "lcs"` the axes `axisX/Y/Z` are used as sent and rolled about
+  `axisX` by `rotationRx` (send `0` for the bare frame); send `angleAlpha`/`angleBeta` only with
+  `rotationsOfX`.
 - `positioningType:"onMember"`: **place along the host with `positionX`**, measured from the node
   along the host's local +x — `connectedBy` does not flip it. **On a host connected by its `end`
   (body at x_local ∈ [−L, 0], § `connectedBy`) send a NEGATIVE `positionX`**: a positive one
@@ -53,8 +56,8 @@ volume does → `cuts.md` · full load-effect and material request shapes → `i
   422 *"Positioning.Eccentricity.X is not used by the OnMember placement: set the position along
   the host with Positioning.PositionX …"*. `positionY` applies to `onPlate` only (on `onMember`
   it reads back 0). At `rotation` 0 a `rib` or `doubler` runs along the host's axis and a
-  `widener` across it; `mountType` decides how its section sits on the face. Turn a `widener`
-  with `pitch` — its `rotation` is stored but does not turn it (`onMember` and `onPlate`).
+  `widener` across it; `mountType` decides how its section sits on the face. A `widener`'s
+  `rotation` is stored but does not turn it (`onMember` and `onPlate`).
   **The host's direction and roll can move an added member to another side of the host or turn
   it** — the same `mountLocation`, `rotation` and `pitch` do not give the same placement on every
   host. A `widener` follows the host's direction and roll; whether a `rib` or `doubler` does
@@ -74,26 +77,26 @@ volume does → `cuts.md` · full load-effect and material request shapes → `i
   Index→plate mapping differs per host section type — probe the first joint of a new
   section; the `pitch` needed for a given orientation depends on the host (read it back as
   above; don't hardcode it across a batch).
-  **On `mountType: rib`, `pitch` does not turn the member's axis** — the added member's world
-  axis is unchanged across its whole range, while `rotation` over the same range does turn it.
-  `GET` echoes the `pitch` you sent either way, so the round-trip proves nothing. Whether it
-  turns the section roll instead is not documented — check against the GUI before relying on it.
+  **On an `onMember` `rib` or `widener`, `pitch` rolls the section about the added member's own
+  axis; the axis direction stays put**, while `rotation` turns a `rib`'s axis. On a `doubler`
+  send `pitch: 0`: it changes nothing.
 - `mountType`: `rib` stands off perpendicular; `doubler` flush on the face; `widener`
   extends the flange. `mountLocation` **wire enum = `leftSide` | `rightSide` | `bothSides`
   | `center`** (the GUI terms front/rear map to `leftSide`/`rightSide`; sending the GUI
   string `"front"`/`"rear"` → HTTP 400 "Error converting value ... to type ConLocation").
-  Pair the mount type with a location it allows — on a member host `rib` and `doubler` take
-  `leftSide`, `rightSide` or `bothSides` and `widener` takes `leftSide`, `rightSide` or
-  `center`; on a plate host all three take `leftSide` or `rightSide` (`field-matrix.md`). A
-  disallowed pairing is refused with 422 naming the allowed set (e.g. `center` with `rib` →
-  *"'Center' is not valid for 'Rib'"*). Avoid `widener` + `bothSides` specifically: it reports
-  the issue "Input data of Stiffening member (or Negative volume member) are not valid." yet
-  still leaves a member in the model — treat it as unsupported rather than as a clean refusal.
+  Pair the mount type with a location the desktop offers — on a member host send a `rib` or
+  `doubler` as `leftSide` or `rightSide` and a `widener` as `leftSide`, `rightSide` or `center`;
+  on a plate host all three take `leftSide` or `rightSide` (`field-matrix.md`). A disallowed
+  pair is 422 naming the allowed set in PascalCase (e.g. *"Positioning.OnMember: location
+  'Center' is not valid for function 'Rib'. Allowed locations: LeftSide, RightSide,
+  BothSides."*). `widener` + `bothSides` is stored with the issue *"Input data of Stiffening
+  member (or Negative volume member) are not valid."* yet still leaves a member in the model.
   Mount a widener on a member that is not the supporting one; on the supported edge it is
   refused. NOTE: enum acceptance ≠ meaningful geometry — the
   wrapper doesn't expose the built shape, so verify materialization (SKILL.md rule 4) rather
   than assuming an accepted value placed the part sensibly. (Same enum as a plate's
-  `location`; the accepted pairs differ — `field-matrix.md`.)
+  `location`: `rib` + `center` is refused with the same 422 on a stiffening plate, while
+  `widener` + `bothSides` builds two plates there — `field-matrix.md`.)
 - `positioningType:"onPlate"` — **mount an added member on a plate with
   `onPlateOperationId`**, naming the operation that produced the plate; author that plate
   operation first so its id exists. It answers 200, `addedWithoutIssues: true`, and the member
@@ -156,10 +159,12 @@ that reads back `definedBy: "none"` needs one of the three before its body PUTs 
 set the alignment, or the two blocks go nowhere.
 
 `alignedPlate` names a plate of the member being placed, `relatedPlate` the plate of the other
-member it is aligned to. Each is `{memberId, partType, plateSide}`: the member that owns the plate, which of its plates
-(`topFlange`, `bottomFlange`, `web`, `basePlate`, … 25 values), and which side (`default`,
-`lowerSide`, `upperSide`, `bothSides`, `center`). The plate is found **by its part type**, not by
-an index.
+member it is aligned to. Each is `{memberId, partType, partTypeSequence, plateSide}`: the member that owns the plate,
+which of its plates (`topFlange`, `bottomFlange`, `web`, `basePlate`, … 25 values), and which
+side. The plate is found **by its part type**, then by `partTypeSequence` (1-based; omitted or
+`0` = the first plate of that type), which reads back on GET. Past the count it is 422
+*"Member with id '1' has no plate 'Web 5'; it has 4."* (RHS200/100/10.0 has 4 `web` plates and
+no `topFlange`); a negative value is 422 too. Send `plateSide` as `upperSide` or `lowerSide`.
 
 **Name a part each member has.** Either block may be sent without the other, and each reads
 back as sent; a part type the member does not carry is 422 *"Member with id '1' has no plate of
@@ -169,16 +174,17 @@ type 'BasePlate'."*
 
 - Direction goes in `position.axisX` `{x,y,z}` (any magnitude — server normalizes). Send the
   direction under exactly that name: any other field name (`direction`, `directionX`…) is
-  dropped and the member is built along **global +X**, the same as omitting the direction
-  entirely. So a member that reads back `axisX:(1,0,0)` while you asked for something else is
+  dropped: a POST builds the member along **global +X**, the same as omitting the direction,
+  and a PUT keeps the `axisX` already stored on it. So a member that reads back `axisX:(1,0,0)` while you asked for something else is
   the signal that your direction field was not read — it does NOT inherit the bearing member's
   direction.
 - The response carries no `betaDirection` / `gamaPitch` in this mode — read the orientation
   from `axisX`/`axisY`/`axisZ` instead. `alphaRotation` still acts here: send it to roll the
   section about the member axis and it round-trips on GET.
-- Derived CSYS is DETERMINISTIC: `axisY = normalize(globalZ × axisX)` (horizontal,
-  axisY.z = 0), `axisZ = axisX × axisY` oriented so axisZ.z > 0. Degenerate when
-  axisX ∥ globalZ. Example: `axisX=(0,.707,.707)` → `axisY=(−1,0,0)`, `axisZ=(0,−.707,.707)`.
+- Derived CSYS is DETERMINISTIC. For a non-vertical `axisX`: `axisY = normalize(globalZ × axisX)`
+  (horizontal, axisY.z = 0), `axisZ = axisX × axisY` oriented so axisZ.z > 0. A vertical `axisX`
+  takes `axisY = (0,1,0)`: up `(0,0,1)` gives `axisZ = (−1,0,0)`, down gives `axisZ = (1,0,0)`.
+  Example: `axisX=(0,.707,.707)` → `axisY=(−1,0,0)`, `axisZ=(0,−.707,.707)`.
 - Eccentricities act in THIS local CSYS — an in-plane offset of a tilted member must be
   composed from offsetEy·axisY + offsetEz·axisZ.
 - **Do NOT assume which global axes the profile HEIGHT vs WIDTH land in.** The derived
@@ -225,8 +231,8 @@ type 'BasePlate'."*
 
 - `offsetEy` → along local axisY; `offsetEz` → along local axisZ (don't expect global
   intuition: member along +Y has axisY = (−1,0,0)).
-- `offsetEx` slides the member ALONG its own axis away from the node (gap/stub offset,
-  not lateral) — e.g. `offsetEx` 0.08 shifts the member's span 0.08 m away from the node.
+- `offsetEx` moves the member along its own +axisX (gap/stub offset, not lateral): away from
+  the node for a `begin` member, toward and through the node for an `end` member.
 
 ## `mirrorY` / `mirrorZ` — named by the axis the mirror PRESERVES
 
@@ -239,12 +245,12 @@ Easy to get backwards: mirrorY does NOT flip y.
 - `"begin"` (default): body extends from the node into +axisX (x_local ∈ [0, L]).
 - `"end"`: body on the opposite side, far end at the node (x_local ∈ [−L, 0]).
 - `isContinuous: true`: passes through, centered (x_local ∈ [−L, +L]). This is how you
-  get a through/bearing member. To cut a continuous member use
-  `cuttingMethod:"surfaceAllAround"` with a NON-ZERO `offset`, so the cut clears the
-  supporting member — that combination removes material. The other methods are refused on a
-  continuous member: `boundingBox` and `mitreCut` come back with the issue *"The continuous
-  member cannot be cut."*, and `surface` either leaves the member uncut or is refused for
-  interfering with the support. All of these are HTTP 200 — read `addedWithoutIssues` and `issues` to tell
+  get a through/bearing member. To cut a continuous member by another member use
+  `cuttingMethod:"surfaceAllAround"`: it cuts at offset 0 as well as at a non-zero offset. The
+  other methods are refused on a continuous member: `boundingBox` and `mitreCut` come back with
+  the issue *"The continuous member cannot be cut."*, and `surface` is stored with the issue
+  *"The cut of continuous member must not interfere with the supporting edge."* and cuts
+  nothing. Cut by a work plane, `surfaceAllAround` gets that same issue and cuts nothing. All of these are HTTP 200 — read `addedWithoutIssues` and `issues` to tell
   a refusal from a cut. (See cuts.md.)
 - All persist on POST (echo == GET == sent), incl. mirrors and offsets.
 - `connectedBy` is read **only for a non-continuous member**. A continuous one sits at its
@@ -256,14 +262,14 @@ Easy to get backwards: mirrorY does NOT flip y.
 
 ## Member length is NOT yours to read — the model prolongs it automatically
 
-**A member is prolonged beyond the LAST operation that MODIFIES it**, so its free end sits far
+**A member is prolonged beyond the FARTHEST point of the operations that MODIFY it, whatever
+their order** (on an IPE300, 0.382 m past the far edge of an opening), so its free end sits far
 enough from the FEM discontinuities the operations introduce. This is a modelling rule of the
 application, not a property of any one operation or field.
 
 - **Presence is not modification.** A plate merely crossing the member changes nothing — a
   bare member and member + crossing plate have identical extents. Weld that plate on,
-  or cut the member with it, and that becomes the last modifying operation, so the prolongation
-  follows it.
+  or cut the member with it, and it modifies the member, so the prolongation follows it.
 - **Consequence: extent / bbox / max-coordinate is NEVER an oracle for a cut.** Move a cut and
   the free end moves with it by a margin, whatever the cut did or did not do. Judge a cut by cut
   faces and part counts. The two readings this allowance invites are "the plane cuts" and "the
@@ -295,9 +301,9 @@ application, not a property of any one operation or field.
   stored whatever the connection's analysis type — values written under any analysis type are
   kept and appear once the connection is `stiffness` — but until then every response omits the
   block. So an absent `stiffnessAnalysis` means "not applicable to
-  this analysis", not "your value was lost". Members start with theoretical lengths derived from
-  the geometry, so you are overriding a value rather than filling a blank; either theoretical
-  length may be sent alone.
+  this analysis", not "your value was lost". A member added over the API starts at 6 m for both
+  theoretical lengths; on a POST they are stored only when the body also has `position` or
+  `model`, the POST response never reports them, and a PUT takes either length alone.
 
 ## Not on this page
 

@@ -43,9 +43,10 @@ field, an empty `key` 422 *"A parameter identifier is required."* `parameterType
 expressions (strings), not numbers, set on create; a value outside them warns rather than blocks
 the apply.
 
-**Author every parameter as `Expression`** — it reaches every drivable target, including the six
-types that cannot be created (`Material`, `Css`, `Bolt`, `Weld`, `Enum`, `Vector`, each 422
-*"Parameter type 'X' is not supported yet"*). `String` reaches member and operation targets
+**Author every parameter as `Expression`** — it reaches every drivable target, including the types
+that cannot be created: every type other than the five above (`Material`, `Css`, `Bolt`, `Weld`,
+`Enum`, `Vector`, `NumberGroups`, `Point`, `Anchor`, …) is 422 *"Parameter type 'X' is not
+supported yet"*. `String` reaches member and operation targets
 only: against a member's Cross-section, `Expression 'HEA260'` and `String 'HEA260'` both move the
 member's `crossSectionId` to the project entry that holds HEA260, but a `crossSection`,
 `material` or `boltAssembly` owner links only `Expression` (`Float`, `Int`, `Bool` and `String`
@@ -124,12 +125,12 @@ visible parameter per quantity a person sets, and the derived arithmetic in hidd
 
 ## Writing the expression
 
-Expressions are evaluated by NCalc, and four rules decide whether one parses at all:
+Expression syntax:
 
 | | |
 |---|---|
-| reference another parameter | **square brackets** — `[width]`, never the bare name |
-| join text | **`ToString(a, b, …)`**, `Concat()`, `Join(sep, …)`, `Format(fmt, …)` — `+` does not concatenate |
+| reference another parameter | by name (`width`) or in square brackets (`[width]`) |
+| join text | `+` (`'a' + 'b'` → `ab`), `ToString(a, b, …)`, `Concat()`, `Join(sep, …)`, `Format(fmt, …)` |
 | numbers | SI, decimal point; or state the unit — `Length(300,'mm')`, `Force(12,'kN')`, `Angle(45,'°')`, also `Area` `Stress` `Moment` `Time` `Temp` |
 | literal text | single quotes — `'S 355'` |
 
@@ -140,8 +141,9 @@ the conditionals `if(c,a,b)` / `ifs(c1,v1,…,default)` / `c ? a : b`, and `in(x
 Spelling is exact: the functions above are PascalCase, `if`, `ifs` and `in` lowercase (`sqrt`,
 `max`, `If` fail). `Min` and `Max` take exactly two arguments — nest them for more
 (`Max(a, Max(b, c))`). `Round(value, digits)` takes both arguments, and `RoundWithOffset` a step
-greater than zero. A failing expression answers a diagnosis-free 500 on `evaluate-expression`;
-to learn why, create it as a parameter and read the 422 (§ evaluate-expression).
+greater than zero. An expression that does not parse or names an unknown parameter answers a
+diagnosis-free 500 on `evaluate-expression`; to learn why, create it as a parameter and read the
+422 (§ evaluate-expression).
 
 Full function list: the product's own *Parameter Reference Guide* on the developer site.
 
@@ -152,12 +154,18 @@ when the section changes, and there is one number instead of two that can disagr
 
 ```
 GetValue(<memberName>, 'CrossSection.Bounds.Height' | '.Width', <default>)
-GetBeamPlateThickness(<memberName>, 'Flange' | 'Web')
+GetBeamPlateThickness(<memberName>, 'TopFlange' | 'BottomFlange' | 'Web')
 GetCrossSectionFormCode(<memberName>)      -> 'I', 'U', 'L', 'Rectangle', 'Circle', …
 GetBoltDiameter(<operationName>, <index>)
 GetSettingValue(<setting path>)
 GetLoadEffectEnvelope(<member>, <action>, <envelope>, <position>)
 ```
+
+`GetBeamPlateThickness` takes `'TopFlange'`, `'BottomFlange'` or `'Web'`; on a welded I (`Iwn`)
+and a welded box (`BoxFl`) with different flange and web thicknesses each name returns its own
+plate. A hollow section with one wall thickness (RHS or CHS, library or parametric) returns the
+wall thickness for any name. A part name that matches nothing (`'Flange'` included) returns the
+first plate's thickness — the top flange of an I or a box — without an error.
 
 **`GetValue` takes a property PATH, and an unknown path is not an error** — the three-argument
 form `GetValue(member, path, default)` returns the default, the two-argument form returns the
@@ -165,7 +173,7 @@ string `"Property '<path>' not found"`. That makes a wrong path look like a work
 you use for the first time against a section whose dimensions you know**, and check the
 quantity as well as the magnitude: a path can track the model and still answer with a
 different property than its name suggests. `evaluate-expression` is the quick way to try one
-(note it answers 500 for anything it cannot evaluate — see below).
+(note it answers 500 for an expression it cannot parse or a name it does not know — see below).
 
 **A parameter may drive a property its own expression reads only if the value settles** —
 applying it once leaves the value it reads unchanged. E.g.
@@ -349,9 +357,10 @@ list it** — only a linked property that then refuses what it is given adds an 
 re-evaluates it and lists it in `parameters[]` with that status until it evaluates again; a
 `GET` reads the same status. So **check `parameters[].validationStatus` after every `PUT`** — an
 empty `failedValidations[]` does not mean every value took. Two cases are not reported even
-there — the status reads `"Ok"`: on a `boolean` value type a value that is not already a boolean
-(`5` and `'abc'` read back `value: true`), and on `wholeNumber` a fraction (`2.5` is stored as
-`2`). Compare `value` with what you sent.
+there — the status reads `"Ok"`: on a `boolean` value type a value that is not a boolean (`5`
+and `'abc'` leave `value` at the last boolean, a quoted `'true'` reads back `""` — send `true` or
+`false`), and on `wholeNumber` a fraction (`2.5` is stored as `2`). Compare `value` with what you
+sent.
 
 **Check `setToModel` after every `PUT`.** `false` means nothing in the model changed — not even
 the parameters whose rows read `"Ok"`: a parameter with *Restricted* validation failed (its row
@@ -369,9 +378,10 @@ for an accepted one.
 **The check keys on the value, so a well-typed value that resolves to nothing still passes.**
 Three ways a 200 changes nothing:
 
-- **A name the project does not contain.** `Expression 'HEA200'` on a `Css` target, or a grade on
-  a `Material` target, is a valid string for that target — so it is stored, answers 200, and
-  changes nothing until the value exists in the project. `POST .../materials/*` it first.
+- **A grade the project does not hold, on a weld's `;Material`.** It answers 200 `Ok` and leaves
+  the material unchanged. Give the weld a `materialId` first (on a weld with no material even a
+  project grade is 422), then link a grade the project holds. On a `Css` or plate `Material`
+  target a name the project does not hold is 422 at link — `POST .../materials/*` it first.
 - **A target with no consumer.** A foundation-block property on a connection with no block, or a
   cross-section entry no member points at, answers 200 and cannot move anything — that is the
   model, not a defect. Check the consumer exists before reading silence as a finding.
@@ -420,8 +430,8 @@ and obvious in the geometry.
 ## `evaluate-expression` — 500 on an undefined name
 
 `POST .../evaluate-expression` takes a bare JSON string and returns the evaluated result as a
-string. It answers **500 for any expression it cannot evaluate** — an undefined name and a plain syntax
-error alike:
+string. It answers **500 for an expression it cannot parse or a parameter name it does not know** — an
+undefined name and a plain syntax error alike:
 
 ```
 "1+1"           200  "2"
@@ -434,7 +444,8 @@ error alike:
 ```
 
 So a 500 here carries no diagnosis — you cannot tell an undefined name from a typo, or either
-from a real fault. `POST .../parameters` refuses the same expressions cleanly with **422** and
+from a real fault. `GetCrossSectionFormCode` given a member that does not exist answers 422 with the reason
+instead (`GetCrossSectionFormCode('NOPE')` → *"Member NOPE was not found"*). `POST .../parameters` refuses the same expressions cleanly with **422** and
 says which it was, so **create the parameter and read the 422 rather than probing with
 evaluate-expression**.
 
@@ -451,7 +462,7 @@ Example, in a project where HEA200 is entry 2:
 member 1 crossSectionId 1  ->  link Expression 'HEA200' to propertyId "1"  ->  crossSectionId 2
 ```
 
-**The name must already exist in the project** — otherwise 200 and nothing changes; add it with
+**The name must already exist in the project** — otherwise the link is 422; add it with
 `POST .../materials/cross-sections` first (see §*What a 200 promises*). `field-matrix.md`
 § parameters lists the expression form for each drivable target `valueType`.
 
@@ -469,7 +480,8 @@ link Expression 'HEA260' to kind=crossSection, propertyId "BeamCss"   -> 200
 project sections   1: HEA260,  2: HEA260        members  1 -> css 1,  2 -> css 1
 ```
 
-Entry 1 stopped being HEB200. Every member pointing at it changed section without its
+It takes a library name the project does not hold (`'HEA300'`) as well as one it holds. Entry 1
+stopped being HEB200. Every member pointing at it changed section without its
 `crossSectionId` moving — which is why reading `members[].crossSectionId` shows nothing and looks
 like the link did not work. To change **which** section a member uses, drive the member's own
 `Cross-section` property instead (`kind: "member"`), as above.

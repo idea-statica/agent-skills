@@ -114,8 +114,9 @@ class ConnectionApi:
         return resp.json()
 
     def cancel_job(self, project_id: str, job_id: str) -> dict:
-        # 202; poll the job until terminal, then read POST .../connections/results per
-        # connection — reference/endpoints.md § CalculationJobs.
+        # 202; poll the job until terminal, then calculate again every connection the job did
+        # not finish (GET .../connections/{id}/results shows warnNotCalculated on those)
+        # — reference/endpoints.md § CalculationJobs.
         resp = self.session.delete(f"{self.base}/projects/{project_id}/calculation-jobs/{job_id}")
         resp.raise_for_status()
         return resp.json()

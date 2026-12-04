@@ -181,7 +181,8 @@ _ENUM_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 
 def file_version(path: Path) -> str | None:
-    """The numeric product version of an executable, e.g. '26.1.1.2809'."""
+    """The numeric product version of an executable, revision padded to 4 digits as the service writes it,
+    e.g. '24.1.5.0042'."""
     size = _ver.GetFileVersionInfoSizeW(str(path), None)
     if not size:
         return None
@@ -192,7 +193,7 @@ def file_version(path: Path) -> str | None:
     if not _ver.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)) or not ptr.value:
         return None
     info = _FIXEDFILEINFO.from_address(ptr.value)
-    return f"{info.product_ms >> 16}.{info.product_ms & 0xFFFF}.{info.product_ls >> 16}.{info.product_ls & 0xFFFF}"
+    return f"{info.product_ms >> 16}.{info.product_ms & 0xFFFF}.{info.product_ls >> 16}.{info.product_ls & 0xFFFF:04d}"
 
 
 def process_info(pid: int | None) -> tuple:
@@ -613,7 +614,7 @@ def _open_finished(pid: int, since: datetime) -> bool:
         for line in reversed(lines):
             if f"({pid}-" not in line or OPEN_DONE_MARK not in line:
                 continue
-            try:  # "2026-10-16 11:04:44.769 +02:00 (38984-12) ..."
+            try:  # "<yyyy-MM-dd HH:mm:ss.fff> <+zz:zz> (<pid>-<thread>) ..."
                 stamp = datetime.fromisoformat(line[:23] + line[24:30])
             except ValueError:
                 continue

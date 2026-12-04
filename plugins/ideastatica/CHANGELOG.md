@@ -30,6 +30,14 @@ what each part of the version means here.
   again after a refused write that emptied the stored results.
 - `connection-api`: the live view finds the desktop application of a service whose build number
   ends below 1000 (for example `26.1.0.0404`); it compared the two versions in different forms.
+- `connection-api`: a second round of corrections, each measured against the service and checked
+  against what the desktop application offers. Among them: a summary `checkValue` is a percent on
+  every row (for plates the plastic strain); deleting the load effects keeps those a capacity-design
+  or horizontal-tying analysis stores; a template applied after another, or whose keys collide,
+  renames every parameter it brings; a member PUT without `isContinuous` makes the member an ended
+  one; a weld of size 0 takes its size from the plates, unrounded; polar grids are authored by
+  angle; and the field tables say which values to send where the service accepts more than the
+  desktop offers.
 
 ## 1.1.1 - 2026-11-27
 

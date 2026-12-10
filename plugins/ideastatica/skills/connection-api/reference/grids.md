@@ -14,7 +14,8 @@ something that is already a datum somewhere else:**
 | bolt axis / direction | **IOM** `boltGrids[].axisZ` | IFC placement is identity — the orientation hides in an `IfcMappedItem` |
 | which wall a grid bit into | **IOM** `boltGrids[].connectedParts[].element` (`origin`, `axisZ`, `thickness`) | the only discriminator; see §"Decoding any grid you were given" |
 | assembly name, diameter, grade, fy/fu | **IFC** psets | read as attributes, never measure |
-| grip length (clamped stack) | **computed from the IFC mesh** | it is a datum in no channel |
+| grip length (clamped stack) | **`export-iom` (XML) `<BoltGrid><Length>`** | the grid-level `length` of `export-iom-connection-data` reads 0; the IFC mesh is a cross-check |
+| shear plane in the thread | **`export-iom` (XML) `<ShearInThread>`** (bolt and anchor grids) | `shearInThread` of `export-iom-connection-data` reads `false` on every grid |
 
 This table is a router, not the reference — the pset names, the reason IFC cannot give the
 axis, and the washer-gap method for grip length are all in
@@ -74,9 +75,10 @@ anchors:
   Lead with an item whose CSYS you CONTROL — for an end-plate joint that's your end
   plate (a plate operation you authored), not a member plate whose local axes are
   engine-internal.
-- **`plateSubIndex` on a `{memberId}` item = index into that member's plates FILTERED
-  to those PARALLEL to the first item's face, IOM order preserved.** It is NOT the
-  absolute IOM plate index. To derive it invariantly: from `export-iom-connection-data`
+- **`plateSubIndex` on a `{memberId}` item is 0-based in IOM order. When the member is the
+  first item, it runs over all its plates; on a later item, over that member's plates FILTERED
+  to those PARALLEL to the first item's face.** On a later item it is NOT the absolute IOM
+  plate index. To derive it invariantly: from `export-iom-connection-data`
   take the member's `plates[]`, keep only those whose normal is parallel to the leading
   plate's normal, and among those pick the one on the **SAME SIDE** as the leading plate
   (the wall the end plate actually faces, not the opposite one), then use its 0-based
@@ -177,7 +179,8 @@ Compute any pattern yourself and hand over XY — the universal, unambiguous met
   layout. **Send `rows` for a layer with more than one group**, every group a list; send `values`
   and `rows` together only when they describe the same layout. A contradiction (*"Grid positions:
   Values and Rows describe different layouts…"*), `repeatCount` ≤ 0 or a `null` entry inside a
-  group is **422**; a `null` in place of a whole group is dropped at 200. Decode a grid you did not
+  group is **422**; a `null` in place of a whole group is stored as an empty group (the GET
+  echoes `[]`) and adds no line. Decode a grid you did not
   author from the IOM positions.
 - Values are signed coordinates from the host plate's CSYS origin, not sizes (same principle
   as plate width/width2) — center the plate CSYS so a ± pair lands symmetric on the plate.
@@ -195,9 +198,11 @@ Compute any pattern yourself and hand over XY — the universal, unambiguous met
 - **`radii` and `angles` are `ConGridPositions` objects, the same shape as the layer fields** —
   `"radii": {"values": [0.08, 0.15]}`, not a bare array. Only `polarCounts` is a plain list of
   ints (`[4, 8]`).
-- `polarInput:"byAngle"` + `angles` (radians) → exactly one bolt per listed angle.
-- `polarInput:"byCount"` — `polarCounts` is CONTEXT-derived, not literal (same value →
-  different counts on different host plates; `[4,8]` → 8+8=16). Read the result from IOM.
+- Send `polarInput: "byAngle"` with `angles` (radians), the desktop's only polar input: one
+  fastener per listed angle. Under `byCount` the fastener count does not follow `polarCounts`
+  (stored and echoed only).
+- `angles` values are a chain like `radii`: each value is added on (`[0, 0.7854, 0.7854]` →
+  0°, 45°, 90°); separate groups in `rows` are absolute.
 - `radii` are CUMULATIVE: `{"values": [0.08, 0.15]}` → rings at 0.08 and 0.23.
 
 ### Grid frame
@@ -227,9 +232,9 @@ Two frames, and the choice decides where the pattern's origin sits.
   save + reopen preserves all four. **To author a grid yourself, use `definedBy:"plate"`.**
 
   **`definedBy`, `coordinateSystem` and `isExploded` sit at the ROOT of the operation, not
-  inside `geometry`** — nested, they are silently dropped and the POST answers 200 with
-  `addedWithoutIssues: true` having stored `definedBy: null`, which reads exactly like the gate
-  failing to fire. A wrong shape is not dropped the same way: `topLayers`, `leftLayers`,
+  inside `geometry`** — nested, they are silently dropped: the POST answers 200 with
+  `addedWithoutIssues: true` and the grid is stored as `definedBy: "plate"`,
+  `isExploded: false`. A wrong shape is not dropped the same way: `topLayers`, `leftLayers`,
   `radii` and `angles` are `ConGridPositions` = `{"values": [...], "rows": [[...]]}`, and a bare
   array in their place is not bound — the request is refused with HTTP 400 and nothing is
   stored. **Read the typed GET back before believing any grid result.**
@@ -244,6 +249,22 @@ Two frames, and the choice decides where the pattern's origin sits.
 grid silently becomes `threadedRod`, so every field belonging to another type is dropped
 without a word (200, `addedWithoutIssues: true`, and the typed GET reads them back as
 `null`/`0`).
+
+**The project's design code decides which anchor types exist:**
+
+| `anchorType` | design codes |
+|---|---|
+| `threadedRod`, `washerPlate` | every code |
+| `hookedAnchor`, `headedStud`, `reinforcement` | `ecen`, `american` |
+| `generalAnchor` | `ecen` |
+
+Another type is refused with 422 (*"Anchor type GeneralAnchor is not available for design code
+American."*). The `reinforcement` and `headed-stud-grade` materials follow the same split
+(`endpoints.md` § Material), and a project holding a type the target code does not offer cannot
+be converted to it (`io-shapes.md` § Conversion). On an `american` project, give `headedStud` its
+`headedStudMaterialId` and `reinforcement` its `reinforcementMaterialId` from a material you added
+— without one the POST is 501 (*"No default HeadedStudGrade material is defined for design code
+American, so one cannot be added automatically. …"*).
 
 Which field identifies the fastener, and which extra fields each type reads: `field-matrix.md`.
 The split there is the trap: the first four types take a **bolt assembly**, `headedStud` and
@@ -275,7 +296,7 @@ the schema — the anchor-grid operation carries **no property descriptions at a
 ø20 bar on EN — whatever you send. The typed GET echoes what was sent (0 when omitted); read the
 value the model uses from `export-iom` (XML) `ReinforcementMandrelDiameter`.
 
-**`hookLength` must reach the code minimum: 5 ø on EN, 3 ø on AISC, 1 ø on the other codes** —
+**`hookLength` must reach the code minimum: 5 ø on `ecen`, 3 ø on `american`** —
 on `hookedAnchor` that is the number itself (`5.0`), on `reinforcement` metres (0.10 for ø20 on
 EN). A shorter hook is 422 naming the minimum (*"HookLength 0.09 m is below the minimum for
 design code ECEN: a reinforcement anchor's hook must be at least 5 times AnchorDiameter,
@@ -319,9 +340,8 @@ model uses.
   `POST /projects/import-iom-file`) also works if you already have an IOM; how the import sets a
   new block's height: `io-shapes.md` § POST /api/5/projects/import-iom-file.
 - **`plateSide` picks WHICH FACE of the host plate the block is built on** — send it whenever
-  the grid carries a `foundationBlock`. Values are `lowerSide` · `upperSide` · `bothSides` ·
-  `center` · `default` (`default` reads back as the side it resolved to); a value from the plate
-  `location` vocabulary (`leftSide`/`rightSide`) is refused with a bare **HTTP 400**.
+  the grid carries a `foundationBlock`. Send `lowerSide` or `upperSide`, the only sides the
+  desktop offers for a block; omitted is `lowerSide`. A value from the plate `location` vocabulary (`leftSide`/`rightSide`) is refused with a bare **HTTP 400**.
 
   It is read against the **plate's own normal**, not the member's axis, so re-orienting the
   plate takes the block with it — and which of the two names is correct therefore depends on
@@ -367,27 +387,29 @@ model uses.
   plate's local x and y, and `<Height>` and `<Depth>` both carry the block's stored `height` — the
   sent value, or after an IOM import the height the import set (`io-shapes.md` § POST
   /api/5/projects/import-iom-file).
-  `export-iom-connection-data` lists the block as a bare `{"id": N}`: it counts blocks and says
-  nothing else about them.
+  In JSON `export-iom-connection-data` lists the block as a bare `{"id": N}`: it counts blocks and says
+  nothing else about them; with `Accept: application/xml` it carries the whole `<ConcreteBlockData>`.
   `contactType` mortar/gap lower the block top by `mortarThickness` (e.g. `mortarThickness`
   0.03 lowers it by 30 mm). A free stiffening-plate binds the grid fine.
   **An existing block is shared between grids — send
   `"foundationBlock": {"blockType": "existing", "existingBlockOperationId": N}`** with `N` the
-  id of an EARLIER operation that created the block, and no definition values: both grids
+  id of an EARLIER, active operation that created the block, and no definition values: both grids
   then share one block in the IOM export (no new `concreteBlocks[]` entry). Each mistake is a
   422 that names it and stores nothing:
   - no `existingBlockOperationId` → *"An existing foundation block requires
     ExistingBlockOperationId — the operation that produced the block."*;
-  - an id that is not an earlier block-creating operation →
+  - an id whose operation creates no block →
     *"FoundationBlock.ExistingBlockOperationId 999 does not identify a concrete block. …
     Operations before operation 25 that create a concrete block: 5."* (the list is the valid
     set);
+  - a block created by this or a later operation → *"… does not come before this grid …"*;
   - a definition field with a value — a non-zero height, offset, material or mortar thickness,
     a transfer other than `friction`, a contact other than `direct`, a lug →
     *"… apply to a new foundation block only; an existing block takes them from the operation
     that produced it."*;
   - `existingBlockOperationId` on a `new` block → *"FoundationBlock.ExistingBlockOperationId
     applies to an existing block only; a new block is defined by its own fields."*
+  An inactive operation's id is not refused: it is stored at 200.
   The typed GET of a grid on an existing block returns the definition fields as zeros (and
   `friction` / `direct`); that body PUTs back unchanged. (plates.md's `concreteBlockIndex` takes
   the same kind of value.)
@@ -473,7 +495,9 @@ positions even though the typed GETs return `[]` for them.
   work: both flanges of an I-section carry the same `axisZ`, and on a hollow section the sign
   flips with the end plate's normal. A grid on the wrong wall still materializes bolts and
   reports success.
-  The grid-level `boltGrids[].length` reads 0 — the grip is not there (measure it, below).
+  The grid-level `boltGrids[].length` of `export-iom-connection-data` reads 0; the grip is the
+  `<BoltGrid><Length>` of `export-iom` (XML) — e.g. `0.039` for a 20 mm end plate on a 19 mm
+  flange.
 - **Dead ends — do NOT try these to find the side:** neither bolt position, nor the IFC
   fastener name, nor a shank-vs-material collision test can tell the wall side. The IFC
   exporter carves each hole (`IfcOpeningElement`, tied via `IfcRelVoidsElement`) from the
@@ -503,8 +527,11 @@ Don't measure what is already a datum. Three channels, three roles:
   declared datum: `boltGrids[].axisZ` (+ positions, + `connectedParts[].element` for the wall side).
   IFC does NOT expose the axis: the fastener `ObjectPlacement` is identity, the real
   orientation is baked into an `IfcMappedItem`.
-- **GRIP LENGTH (clamped stack thickness) is in NO channel as a datum — compute it from the
-  IFC mesh.** A bolt tessellates to disjoint solids (shank + head + nut + 2
+- **GRIP LENGTH (clamped stack thickness) is `<BoltGrid><Length>` of `export-iom` (XML)**;
+  `export-iom-connection-data` reads 0 there.
+- **WHETHER THE SHEAR PLANE IS IN THE THREAD is `<ShearInThread>` of `export-iom` (XML)**, on bolt
+  and anchor grids alike; `export-iom-connection-data` reads `false` there whatever the model holds.
+- To cross-check the grip on the IFC mesh: a bolt tessellates to disjoint solids (shank + head + nut + 2
   washers); the washers are the thin (~3 mm) discs. Grip = gap between the two outermost
   washers' inner faces along the shank axis. Measure on ONE bolt per grid (all share it).
   It is a real discriminator the schematic bolt position is not: a grid biting one wall
@@ -533,9 +560,9 @@ Don't measure what is already a datum. Three channels, three roles:
   it as it was.
 - **contact** (weld-shaped, no weld data): accepted between a plate operation and a
   member (`edgeToSurface`), and it needs the same edge-on-surface geometry a weld does. It
-  rides in the weld collection, so it is countable everywhere — but only `export-iom`
-  identifies it, as a `<WeldData>` with `WeldType` = **`Contact`** (`welds.md` owns the
-  details). `export-iom-connection-data` gives it as a bare `{"id": N}` and the scene tags it
+  rides in the weld collection, so it is countable everywhere — but only the XML exports
+  identify it, as a `<WeldData>` with `WeldType` = **`Contact`** (`welds.md` owns the
+  details). JSON `export-iom-connection-data` gives it as a bare `{"id": N}` and the scene tags it
   `kind: "weld"`, same as a real weld.
 - **pin-grid**: a pin connects at least THREE distinct parallel plates, so give a pin-grid at
   least three `connectedItems` — two plates is a bolt-grid, and a 2-item pin-grid is refused

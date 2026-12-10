@@ -52,8 +52,8 @@ methods, parameters and status codes. Need a field name → here. Need a route �
 - All endpoints except `connect-client` / `idea-service-version` require the
   **`ClientId`** header (raw GUID from `GET /api/5/clients/connect-client`). Missing → 401
   (SKILL.md rule 1).
-- Error bodies follow the `ProblemDetails` shape (`status`, `title`, `detail`); the media type
-  depends on the status, so parse by status code — `schemas.md` § Errors.
+- Error bodies follow the `ProblemDetails` shape (`status`, `title`, `detail`), always as
+  `application/problem+json` — `schemas.md` § Errors.
 
 ---
 
@@ -63,7 +63,7 @@ methods, parameters and status codes. Need a field name → here. Need a route �
 Client/session bootstrap endpoints. These are the only two endpoints in the API that do **not** require the `ClientId` header. `connect-client` is how you obtain the `ClientId` value that every other endpoint requires.
 
 
-Both responses are plain serialized **strings**, not JSON objects — there is no DTO to resolve. on success the HTTP body is just the raw string value.
+connect-client returns the raw GUID as text (`text/plain`, unquoted); idea-service-version returns a JSON string (`application/json`, quoted). Neither has a DTO to resolve.
 
 ### GET /api/5/clients/connect-client
 
@@ -84,7 +84,7 @@ Gets the service version (swagger summary: *"Gets the IdeaStatica API assembly v
 - **Response (200):** `Content-Type: application/json`. Body is a `string` (a JSON-quoted string) holding the service version as `Major.Minor.Build.Revision`, with the revision zero-padded to 4 digits. Example: `"24.1.5.0042"`.
 - **Errors:** `500` returns `ProblemDetails` when the version cannot be determined.
 
-Note: V1/V2/V3 of both endpoints exist but are deprecated; the `/api/5/...` routes are current.
+Note: V1–V4 of both endpoints exist but are deprecated; the `/api/5/...` routes are current.
 
 
 ---
@@ -142,11 +142,13 @@ on every connection, whatever is set.
 | `canada` | `CSA_S16_14` | `CSA_S16_14`, `CSA_S16_19` |
 | `australia` `rus` `chn` `india` `hkg` | `NotSpecified` | none — only `NotSpecified` |
 
-Every other combination is **422** naming the edition, the connection and the code:
-*"Steel code edition 'AISC_360_22_LRFD' is not valid for connection(s) 'CON1' (ECEN)."*
-A value outside the enum is **400** (model binding), carrying the same misleading
+Every other combination is **422** naming the edition and the code — a project PUT also names
+each refused connection (*"Steel code edition 'AISC_360_22_LRFD' is not valid for connection(s)
+'CON1' (ECEN)."*), a connection PUT the connection id, a create only the code.
+A string outside the enum is **400** (model binding), carrying the same misleading
 `"projectData": ["The projectData field is required."]` entry documented under *Errors* —
-read the `steelEdition` key instead.
+read the `steelEdition` key instead. A number outside it is **422** *"Steel code edition '99' is
+not a known value."*
 
 **`NotSpecified` is not a reset.** On a code that has editions it is accepted with 200 and
 keeps the edition that was already set (the response echoes it). It reads back on the
@@ -235,7 +237,7 @@ Gets the data of an opened project.
 Updates the project metadata (`ConProjectData`).
 
 - Path param `projectId` (Guid). Header `ClientId` required. Project-locked during the update.
-- Request body `application/json`: `ConProjectData`. Only the fields you send are applied: `date` (if set), `projectNumber`, `description`, `author`, `name` (if non-empty). A field left out keeps its stored value — `{"name": "x"}` renames the project and keeps its design code and date.
+- Request body `application/json`: `ConProjectData`. Only the fields you send are applied: `date` (if set), `projectNumber` (also `""`, which clears it), and `description`, `author` and `name` only when non-empty. A field left out keeps its stored value — `{"name": "x"}` renames the project and keeps its design code and date.
 - **`countryCode` must be left out, `none`, or the project's own code.** Another supported code is **422** and nothing is applied (*"The design code of a project cannot be changed from 'ECEN' to 'American' by updating its data. …"*): convert with `POST .../change-code` (§ Conversion; `ecen` is not a target, so create a new EN project). An unsupported code (`sia`, a number outside the set) is 422 listing the supported codes.
 - **`steelEdition` is applied here too**; an edition invalid for the project's code is **422** and refuses the whole PUT. The update propagates to every connection in the response. See `ConProjectData` § `steelEdition` for the per-code matrix.
 - Response 200 `application/json`: `ConProject` (updated).
@@ -254,8 +256,8 @@ Downloads the current project as a binary `.ideaCon` file, including all changes
 Closes the project and releases its resources from the service cache.
 
 - Path param `projectId` (Guid). Header `ClientId` required.
-- Response: 204 No Content — on success AND when the project is not found (idempotent; a 2nd close or a random projectId also returns 204). Swagger declares a 404 for close but the runtime never emits it.
-- **Close only the projects your client opened.** `close` answers 204 from any ClientId: a client can close a project another client opened, and the owning client then gets 404 on that project id and on its own project list (`GET /api/5/projects`) for the rest of its session; its other projects stay reachable by id. Use one ClientId per process.
+- Response: 204 No Content — on success AND when the project is not open (idempotent; a 2nd close or a random projectId also returns 204).
+- **`close` acts on the caller's own projects only:** another client's project answers 404 *"Client '<clientId>' does not have project '<projectId>'"* and stays open.
 
 
 ### POST /api/5/projects/import-iom-file
@@ -266,14 +268,15 @@ Creates a new IDEA Connection project from an IOM (IdeaRS.OpenModel `OpenModelCo
   - `containerXmlFile` (binary): the `OpenModelContainer` serialized to XML. Omit the part and the request is rejected with 400 ("The containerXmlFile field is required."); send XML whose root element is neither `OpenModelContainer` nor `OpenModel` and it is rejected with 422 naming the element it found.
   - `ConnectionsToCreate` (`array<int32>`, PascalCase as the swagger declares it — send it so): list of connection-point ids to import.
 - Header: `ClientId` required.
-- **Give each welding material a name that no steel material in the container uses, then
-  import.** An imported weld keeps the welding material its IOM names when that name differs
-  from every steel material name in the container. When a welding material and a steel share a
-  name (e.g. both `S 355`, as a desktop export often has), the imported welds reference the
-  steel of that name instead (the typed GET's `weld.materialId` is the steel's id): a re-export
-  carries `<Material><Id>0</Id>` on them, and the calculation takes most
-  welds' strength from the connected plates (`governingMaterialSource: connectedPlates`). Check
-  `governingMaterialSource` in `rawresults-text` after the import.
+- **An imported weld keeps the welding material its IOM names**, also when a steel of the
+  container has the same name (e.g. both `S 355`, as a desktop export often has): the typed
+  GET's `weld.materialId` is the welding entry, and a re-export names it in `<Material><Id>`.
+- **An `export-iom` → `import-iom-file` round trip keeps each weld's type, stitch length and
+  gap** (`gap` = `Pitch` − `Length`; the IOM weld: § GET …/export-iom-connection-data,
+  `WeldData`), and the size of a fillet or `pjp`; a `cjp` comes back with the size the engine
+  resolved for it. A cut by a plate sent with `noWeld` comes back unwelded. A cut by a work plane
+  comes back as a work plane plus a cut whose `websWeld` / `flangesWeld` read `filletFront`
+  with size 0: PUT them as you want them after the import.
 - **A NEW foundation block's height is raised to max(the height in the container, 2 · embedment
   depth + 2 · base-plate thickness)**, and the block is re-centred on the plate with its plan
   size kept. The typed GET `foundationBlock.height` and the `export-iom` `<Height>` / `<Depth>`
@@ -312,7 +315,7 @@ Updates an existing project from an `OpenModelContainer` (model and results) sup
 
 ## Connection
 
-Endpoints for managing the connections inside an opened project. All endpoints require the `ClientId` header (raw GUID from `GET /api/5/clients/connect-client`). `projectId` is a GUID path segment; `connectionId` is an integer (the opaque CBFEM/solver connection id, not necessarily 1-based). Responses are camelCase JSON; enums serialize as camelCase strings. Mutating endpoints (POST/PUT/DELETE) take a project lock.
+Endpoints for managing the connections inside an opened project. All endpoints require the `ClientId` header (raw GUID from `GET /api/5/clients/connect-client`). `projectId` is a GUID path segment; `connectionId` is an integer, the connection's `id` (`ConConnection.id`; not necessarily 1-based). Responses are camelCase JSON; enums serialize as camelCase strings. Mutating endpoints (POST/PUT/DELETE) take a project lock.
 
 
 ### GET /api/5/projects/{projectId}/connections
@@ -328,7 +331,7 @@ Returns one `ConConnection`. 404 if the connection id is not in the project.
 Removes the connection and returns the remaining connections as `array<ConConnection>`.
 
 ### PUT /api/5/projects/{projectId}/connections/{connectionId}
-Updates a connection. Request body is a `ConConnection`. **Send the full body from a GET with your change.** The PUT applies `name`, `description`, `analysisType`, `includeBuckling` and `steelEdition`; a field omitted from the body is reset — `name` and `description` become null, `analysisType` becomes `stress_Strain`, `includeBuckling` becomes false — except `steelEdition`, which is kept. `id` and `identifier` from the body are ignored. (The project PUT keeps omitted fields — § PUT /api/5/projects/{projectId}.) The calculation state is not a connection field: read it from `POST .../connections/results`. Returns the updated `ConConnection`. It empties this connection's stored results, and a rename those of every connection (§ POST /api/5/projects/{projectId}/connections/results), so set name, analysis type and buckling before you calculate. **`includeBuckling: true` is accepted only with `stress_Strain`, `capacity_Design` and `fireRestance`**; with any other analysis type the PUT is 422 *"Buckling analysis is not supported for analysis type 'Stiffness'. It can be included only with 'Stress_Strain', 'Capacity_Design', 'FireRestance'; set 'IncludeBuckling' to false."* and nothing is written.
+Updates a connection. Request body is a `ConConnection`. **Send the full body from a GET with your change.** The PUT applies `name`, `description`, `analysisType`, `includeBuckling` and `steelEdition`; a field omitted from the body is reset — `name` and `description` become null, `analysisType` becomes `stress_Strain`, `includeBuckling` becomes false — except `steelEdition`, which is kept. `id` and `identifier` from the body are ignored. (The project PUT keeps omitted fields — § PUT /api/5/projects/{projectId}.) The calculation state is not a connection field: read it from `GET .../connections/{connectionId}/results` (`warnNotCalculated`). Returns the updated `ConConnection`. It empties this connection's stored results, and a rename those of every connection (§ POST /api/5/projects/{projectId}/connections/results), so set name, analysis type and buckling before you calculate. **`includeBuckling: true` is accepted only with `stress_Strain`, `capacity_Design` and `fireRestance`**; with any other analysis type the PUT is 422 *"Buckling analysis is not supported for analysis type 'Stiffness'. It can be included only with 'Stress_Strain', 'Capacity_Design', 'FireRestance'; set 'IncludeBuckling' to false."* and nothing is written.
 
 ### POST /api/5/projects/{projectId}/connections/{connectionId}/copy
 Copies an existing connection. Query param `name` (optional string); if empty, a unique name is derived from the source name (incrementing trailing digits). The copy gets a new id and a new internal GUID. Returns the new `ConConnection`. 422 if the supplied name already exists; 404 if the source connection is missing.
@@ -366,7 +369,7 @@ Fields: the `ConConnection` table under § `ConProjectData` above (it includes `
 
 Each `connectedMembers` entry: `operationId` (int), `typologicalSectorCode` (int), `order` (int), `lcsRotatiton` (double, note spelling), `continuityType` (enum), `cssMetaData` (object), `rigidity` (enum), `dirRelatedToBearing` (enum, e.g. `primaryAxis`), `staticBehaviour` (int).
 
-`cssMetaData`: `arcSegmentCount` (int), `cssClass` (enum, e.g. `rectangle`), `cssSize` (`{width, height}`), `integralityType` (enum, e.g. `one`), `label` (string, e.g. "HEA200"), `mainSegmentCount` (int), `shape` (enum: `open`/`closed`), `type` (string, e.g. `RolledI`, CHS, RHS), `formCode` (enum, the manufactured shape, e.g. `i`).
+`cssMetaData`: `arcSegmentCount` (int), `cssClass` (enum, e.g. `rectangle`), `cssSize` (`{width, height}`), `integralityType` (enum, e.g. `one`), `label` (string, e.g. "HEA200"), `mainSegmentCount` (int), `shape` (enum: `open`/`close`), `type` (string, e.g. `RolledI`, CHS, RHS), `formCode` (enum, the manufactured shape, e.g. `i`).
 
 
 ---
@@ -387,14 +390,14 @@ Gets all members in the connection.
 ### POST /api/5/projects/{projectId}/connections/{connectionId}/members
 Adds a new member to the connection.
 - Params: `projectId` (path), `connectionId` (path).
-- Request body: `ConMember`. Only a subset of fields is honored on add: `name` (defaults to `M{newId}` if empty), `crossSectionId` (must be an existing cross-section id in the project, otherwise 422; defaults to the first available cross-section if omitted), `isContinuous` (the member runs through the node, centred on it), `connectedBy` (`begin`/`end`), `mirrorY`, `mirrorZ`, and optionally `model` and/or `position` (applied exactly as on PUT — `members.md`). `id` and `isBearing` are ignored on add — the server assigns the next id (`max(existing)+1`, or 1 for the first) and marks the first member added as bearing.
-- Response 200: `ConMember` (the newly created member, with server-resolved `position` and `model`).
+- Request body: `ConMember`. Only a subset of fields is honored on add: `name` (defaults to `M{newId}` if empty), `crossSectionId` (must be an existing cross-section id in the project, otherwise 422; defaults to the first available cross-section if omitted), `isContinuous` (the member runs through the node, centred on it), `connectedBy` (`begin`/`end`), `mirrorY`, `mirrorZ`, and optionally `model` and/or `position` (applied exactly as on PUT — `members.md`); `stiffnessAnalysis` only together with `position` or `model` (`members.md`). `id` and `isBearing` are ignored on add — the server assigns the next id (`max(existing)+1`, or 1 for the first) and marks the first member added as bearing.
+- Response 200: `ConMember` (the newly created member, with server-resolved `position` and `model`). Every existing load effect gets a zero loading for it at its loaded end(s) (§ LoadEffect).
 - Errors: 401, 404, 400 (an unknown enum string), 422 (no cross-section in project, bad `crossSectionId`, a `position` without a usable `definedBy`, an out-of-range enum, an all-zero `axisX` — `members.md`), 500. Endpoint takes a project lock.
 
 ### PUT /api/5/projects/{projectId}/connections/{connectionId}/members
 Updates the member identified by the `id` field in the request body.
 - Params: `projectId` (path), `connectionId` (path).
-- Request body: `ConMember` — `id` selects which member to update; `name`, `crossSectionId`, `isContinuous`, `connectedBy`, `mirrorY`, `mirrorZ`, `model` and `position` are applied (`crossSectionId` unchecked here — `members.md` § Member-level fields). A refused PUT writes nothing, the name included.
+- Request body: `ConMember` — `id` selects which member to update; `name`, `crossSectionId`, `isContinuous`, `connectedBy`, `mirrorY`, `mirrorZ`, `model` and `position` are applied (`crossSectionId` unchecked here — `members.md` § Member-level fields); `isContinuous` omitted is `false`, which turns a continuous member into an ended one, so send it on every PUT; `stiffnessAnalysis` is applied too (`members.md`); `active` is not; to switch a member off, link a `Bool` parameter to the member's `IsActive` (a link with `kind: member`, `propertyId: IsActive`; linking: `parameters.md`). A change of `connectedBy` or `isContinuous` moves the member's loadings to its new loaded end(s) (§ LoadEffect). A refused PUT writes nothing, the name included.
 - Response 200: `ConMember` (the updated member, with resolved `position`, `model`, and `stiffnessAnalysis` when analysis type is stiffness).
 - Errors: 401, 404, 400 (an unknown enum string), 422, 500. Takes a project lock.
 
@@ -469,9 +472,10 @@ Own fields:
 A flat object.
 | JSON field | Type | Notes |
 |---|---|---|
-| memberId | int | Id of the member the plate belongs to. |
+| memberId | int | Id of the member the plate belongs to; for `alignedPlate` it must be the member being placed. |
+| partTypeSequence | int, optional | Which plate of that part type, 1 = first; omitted or `0` selects the first; a number above the count, or a negative one, is 422. |
 | partType | ConMemberPlatePartTypeEnum (string enum) | Plate part type. Values include `notSpecified`, `topFlange`, `bottomFlange`, `web`, `basePlate`, `endPlate`, `plateWidener`, `stiffener`, `rib`, `gussetPlate`, `finPlate`, `flange`, `cssArcSegment`, `isStub`, `splice`, `tonguePlate`, `lidPlate`, `generalPlate`, `doubler`, `endPlateOnFlanges`, `backingPlate`, `insertedPlate`, `isNegative`, `bothFlanges`, `allCssParts` (bitmask values). |
-| plateSide | ConAlignedPlateSideCodeEnum (string enum) | One of: `default`, `lowerSide`, `upperSide`, `bothSides`, `center`. |
+| plateSide | ConAlignedPlateSideCodeEnum (string enum) | One of: `default`, `lowerSide`, `upperSide`, `bothSides`, `center`; send `upperSide` or `lowerSide` (`members.md`). |
 
 ### DTO: Vector3D
 | JSON field | Type | Notes |
@@ -488,40 +492,65 @@ A flat object.
 Endpoints for reading and editing the load effects (load cases) of a connection, plus the connection's load settings and the Load Extremes (LEX) reduction. All endpoints require the `ClientId` header. `projectId` is the GUID returned when the project was opened; `connectionId` and `loadEffectId` are integer ids. Mutating endpoints (POST/PUT/DELETE/set-load-settings/calculate-load-extremes) take a per-project lock.
 
 
-**Author load effects with `"isPercentage": false` and read them with `?isPercentage=false`:
-forces in N, moments in N·m** (e.g. `n = 300000` for a 300 kN axial; divide by 1e3 for kN/kNm),
-torsion `mx` absolute like the rest. A write with `isPercentage: true` stores converted values,
-so it does not round-trip, and a read with `?isPercentage=true` returns absolute values too.
+**The connection stores forces: N and N·m** (e.g. `n = 300000` for a 300 kN axial; divide by
+1e3 for kN/kNm). `isPercentage` only chooses how a request or a read expresses them:
+- **`false` (or omitted on a read) — forces.** Author with `"isPercentage": false`; a GET without
+  the parameter answers forces whatever the connection's `loadsInPercentage` setting is.
+- **`true` — each component as a fraction of the member's plastic resistance (1 = 100 %), except
+  `mx`, which stays N·m.** A POST or PUT with `isPercentage: true` stores the force each fraction
+  stands for (e.g. `n: 0.1` on a member with a plastic axial resistance of 1910 kN is stored as
+  `191025.5`), and its response gives the loadings as sent; `?isPercentage=true` reads stored
+  forces back as fractions (`vz = -40000` N → `-0.07597`).
+
 Only forces of active members are returned.
 
-**What a GET does and does not echo.**
+**What a write answers.**
 - **`POST` stores the loadings you send, plus a zero row for every `(memberId, position)` pair
   of the connection's FIRST (lowest-id) load effect that you did not send.** A member omitted
-  from `memberLoadings` is not an error, and existing load effects are not changed. The POST
-  response echoes only what you sent, so read the stored rows with `GET .../load-effects/{id}`.
+  from `memberLoadings` is not an error, and existing load effects are not changed.
 - **`PUT` is a partial update per member.** A member omitted from the body keeps its stored
-  loading; the members you send are replaced. The `PUT` response echoes only what you sent, so
-  read the stored state with `GET .../load-effects/{id}`.
+  loading; the members you send are replaced.
+- **Both answer the whole stored load effect** — the zero rows of a POST and the untouched rows
+  of a PUT included — in the request's unit: the state a `GET .../load-effects/{id}` with the same
+  `isPercentage` would read.
+- **One `(memberId, position)` pair per request**: sending a pair twice is 422 *"The loading of
+  member 2 at End is given more than once."* on POST and PUT, and nothing is stored.
+- **`memberId` and `position` are required on every loading**: leaving one out is 400, with the
+  missing field named under `errors` (`memberLoadings[0].position`: *"Required property
+  'position' not found in JSON…"*) next to a generic `loading` entry.
 
 And a loading with no `sectionLoad` at all is rejected and stores nothing: send `sectionLoad: {}` if you deliberately want a zero-load effect, in which case `calculate` reports *"There are no loads on members"*.
 
 **Which `position` a member accepts is stored in the connection, not derivable from the DTO.**
-The first load effect that loads a member fixes the end(s) it may be loaded at: later load
-effects must use the same end(s) (the other is 422 *"Defined member loading Member:N,
-Position:X is not defined in connection M"*), a member no load effect has loaded yet takes
-either end, and `DELETE .../load-effects` clears the assignment. Neither `isContinuous` nor
-`connectedBy` predicts it, and a saved file keeps it — a desktop model typically holds one end
-per member. **Reuse the `(memberId, position)` pairs of an existing load effect**; with none,
-choose freely.
+The connection's FIRST load effect fixes the end(s) a member may be loaded at: the other load
+effects must use the ends at which it loads the member (the other is 422 *"Defined member loading Member:N,
+Position:X is not defined in connection M"*); a member that load effect does not load is not
+checked, so load it at its loaded end (below) yourself; a member of a connection without load effects
+takes either end, and `DELETE .../load-effects` clears the assignment. A saved file keeps it — a
+desktop model typically holds one end per member. **Reuse the `(memberId, position)` pairs of an
+existing load effect**; with none, send the member's loaded end(s) (below).
+
+**The member endpoints keep the loadings in step with the member's loaded ends** — the end it is
+not connected by (`connectedBy: begin` → `End`), both ends when `isContinuous`:
+- `POST .../members` gives the new member a zero row in every existing load effect at its loaded
+  end(s), which also fixes the end it may be loaded at.
+- A `PUT .../members` that changes `connectedBy` or `isContinuous` moves each loading, with its
+  values, from the end that lost its load to the newly loaded end when that end has none (and drops
+  it otherwise); a newly loaded end without a loading gets a zero row. E.g. `(End, n 12000)` reads
+  `(Begin, 12000)` after `connectedBy: end`, and `(Begin, 12000)` + `(End, 0)` after
+  `isContinuous: true`.
+- `DELETE .../members/{memberId}` removes the member's rows from every load effect.
 
 On an ended member the label does not matter to the result: its one loading acts on its one stub
 whether it is filed under `Begin` or `End` (sign: below).
 
 **The reliable source is the connection itself:** `GET .../load-effects` and read the
 `(memberId, position)` pairs of a load effect it already has — a model imported from a container with results has one,
-and a load effect created by a client carries the pairs it was sent plus the zero rows above. A wrong pair
-is refused with 422 *"Defined member loading Member:N, Position:X is not defined in connection M"*,
-so probing one pair at a time also works on a connection with no load effect yet.
+and a load effect created by a client carries the pairs it was sent plus the zero rows above. Once a load effect
+exists, a wrong pair is refused with 422 *"Defined member loading Member:N, Position:X is not
+defined in connection M"*, so probing one pair at a time works then. With no load effect any
+position of an existing member is accepted (an unknown member id is 404), so send only the loaded
+ends listed above.
 
 **A loading is a vector in the member's LCS acting at the free end of a stub; its sign follows the
 side of the node that stub lies on.** On the +x side a positive `n` is tension and a positive `my`
@@ -536,7 +565,7 @@ in tension. Which stub a loading acts on:
 
 **The six components live INSIDE `sectionLoad`, never flat on the loading.** `{n, vy, vz, mx, my, mz}` written flat on the `memberLoadings` entry are **not read**. The POST answers **HTTP 500** (`"An unexpected error occurred"`, naming no field). So a 500 from this endpoint means a missing `sectionLoad`, not a broken model. A loading carrying no `sectionLoad` key at all is rejected the same way — send `sectionLoad: {}` when a deliberate zero is wanted.
 
-**Validation is PER MEMBER — there is no global slot count to plan around.** Sending fewer pairs than the connection has members, or none at all, is accepted; a member with no force yet can be given one **at any time**, including a member added *after* the load effects already exist. Post a new load effect naming it and it is accepted — you never need to delete existing load effects, nor to add every member before the first one.
+**Validation is PER MEMBER — there is no global slot count to plan around.** Sending fewer pairs than the connection has members, or none at all, is accepted; a member with no force yet can be given one **at any time**, including a member added *after* the load effects already exist: it already has a zero row at its loaded end(s) in each of them, so PUT those rows, or post a new load effect naming it at that end — you never need to delete existing load effects, nor to add every member before the first one.
 
 ### DTO: ConLoadEffect
 The request and response body for most endpoints. Extends `ConItem` (fields `id`, `name`, `active`).
@@ -546,7 +575,7 @@ The request and response body for most endpoints. Extends `ConItem` (fields `id`
 | `id` | int | Load effect id (CBFEM/solver id; from `ConItem`). On POST it is ignored — the server assigns the highest id in use + 1; a freed id below it is not reused. |
 | `name` | string | User-defined name (from `ConItem`). |
 | `active` | bool | Whether the load effect is active (from `ConItem`). **Settable on both POST and PUT** — `active:false` persists (both GETs read it, `calculate` skips the LE, and it survives a `download`→re-`open` round-trip). An inactive LE is not solved. `calculate-load-extremes` rewrites the flags too. See "Isolating one LE" in `raw-results.md`. |
-| `isPercentage` | bool | Send `false` (§ LoadEffect above). |
+| `isPercentage` | bool | `false`: the loadings are forces; `true`: fractions of the member's plastic resistance, `mx` in N·m (§ LoadEffect above). |
 | `memberLoadings` | array<ConLoadEffectMemberLoad> | Per-member internal forces; defaults to empty list. |
 
 ### DTO: ConLoadEffectMemberLoad
@@ -579,7 +608,7 @@ The request and response body for most endpoints. Extends `ConItem` (fields `id`
 | JSON field | Type | Notes |
 |---|---|---|
 | `loadsInEquilibrium` | bool | Whether the forces you supply must balance each other. A new connection starts with `true`. |
-| `loadsInPercentage` | bool | The connection's percentage-load setting; send `false` (§ LoadEffect above). |
+| `loadsInPercentage` | bool | The connection's percentage-load setting (the desktop's input mode). REST reads and writes follow `isPercentage`, not this flag (§ LoadEffect above). |
 
 **Send both flags on every `set-load-settings` call**: an omitted or misspelled flag is stored as
 `false` (`{}` sets both `false`).
@@ -592,27 +621,27 @@ into a through column, where inventing column forces just to balance the beam is
 a source of error.
 
 Set it with `POST .../load-effects/set-load-settings` before authoring load effects; it is not
-a field you can vary per load effect, and the one on `ConLoadEffect` does not override it.
+a field you can vary per load effect: `ConLoadEffect` has no such field.
 
 ---
 
 ### GET `/api/5/projects/{projectId}/connections/{connectionId}/load-effects`
-Gets all load effects of a connection. Path params `projectId` (GUID), `connectionId` (int). Query `isPercentage`: send `false` (§ LoadEffect). Response 200: `array<ConLoadEffect>`. Member loadings only include forces of active members.
+Gets all load effects of a connection. Path params `projectId` (GUID), `connectionId` (int). Query `isPercentage`: omit or `false` for forces, `true` for fractions (§ LoadEffect). Response 200: `array<ConLoadEffect>`. Member loadings only include forces of active members.
 
 ### POST `/api/5/projects/{projectId}/connections/{connectionId}/load-effects`
-Adds a new load effect. Path params `projectId`, `connectionId`. Request body: `ConLoadEffect` (`name`, `active`, `isPercentage`, `memberLoadings`; `id` ignored). Response 200: the created `ConLoadEffect` (server-assigned `id`; `active` is honoured — POST with `active:false` creates an inactive LE). Returns 422 when a `memberId`/`position` pair is repeated in the same request ("The force for 2:End was already added.") or when the pair is not a slot the connection defines ("…is not defined in connection"). An unknown `memberId` returns 404. Beyond the connection's own slots there is no limit on how many loadings one load effect may carry. **Members omitted from `memberLoadings` are NOT an error**; which rows the load effect stores and what the response echoes: § LoadEffect, *What a GET does and does not echo*.
+Adds a new load effect. Path params `projectId`, `connectionId`. Request body: `ConLoadEffect` (`name`, `active`, `isPercentage`, `memberLoadings`; `id` ignored). Response 200: the stored `ConLoadEffect` (server-assigned `id`; `active` is honoured — POST with `active:false` creates an inactive LE). Returns 422 when a `memberId`/`position` pair is repeated in the same request ("The loading of member 2 at End is given more than once.") or when the pair is not a slot the connection defines ("…is not defined in connection"). An unknown `memberId` returns 404. Beyond the connection's own slots there is no limit on how many loadings one load effect may carry. **Members omitted from `memberLoadings` are NOT an error**; which rows the load effect stores and what the response holds: § LoadEffect, *What a write answers*.
 
 ### PUT `/api/5/projects/{projectId}/connections/{connectionId}/load-effects`
-Updates the load impulses, `name` and `active` flag of an existing load effect. Path params `projectId`, `connectionId`. Request body: `ConLoadEffect`; the `id` field selects which load effect to update. **This is the only update form — there is no `PUT .../load-effects/{id}` (it returns 405).** Response 200: the same `ConLoadEffect` that was sent (echoed back — NOT the full merged state). 404 if `id` not found. 422 if a sent member loading (`memberId`+`position`) is not among the load effect's existing internal forces.
+Updates the load impulses, `name` and `active` flag of an existing load effect. Path params `projectId`, `connectionId`. Request body: `ConLoadEffect`; the `id` field selects which load effect to update. **This is the only update form — there is no `PUT .../load-effects/{id}` (it returns 405).** Response 200: the whole stored `ConLoadEffect` after the update. 404 if `id` is not found — an omitted `id` reads as 0 (*"Load 0 was not found to be updated. For create please use POST method"*). 422 for a pair sent twice, or if a sent member loading (`memberId`+`position`) is not among the load effect's existing internal forces.
 
-> **A member omitted from the `PUT` body keeps its stored loading** — § LoadEffect, *What a GET
-> does and does not echo*.
+> **A member omitted from the `PUT` body keeps its stored loading** — § LoadEffect, *What a
+> write answers*.
 
 ### GET `/api/5/projects/{projectId}/connections/{connectionId}/load-effects/{loadEffectId}`
-Gets the load impulses of one load effect. Path params `projectId`, `connectionId`, `loadEffectId` (int). Query `isPercentage`: send `false` (§ LoadEffect). Response 200: `ConLoadEffect`. 404 if `loadEffectId` not found in the connection.
+Gets the load impulses of one load effect. Path params `projectId`, `connectionId`, `loadEffectId` (int). Query `isPercentage`: omit or `false` for forces, `true` for fractions (§ LoadEffect). Response 200: `ConLoadEffect`. 404 if `loadEffectId` not found in the connection.
 
 ### DELETE `/api/5/projects/{projectId}/connections/{connectionId}/load-effects`
-**v5 only** (v4 answers 400 *unsupported API version*). Deletes every load effect of the connection together with their internal forces. Response 200: `array<integer>` — the deleted ids, `[]` when there were none. Load effects posted afterwards are numbered from 1 again.
+**v5 only** (v4 answers 400 *unsupported API version*). Deletes every load effect of the connection together with their internal forces, except the special-purpose ones a desktop capacity-design or horizontal-tying analysis stores (they stay listed). Response 200: `array<integer>` — the deleted ids, `[]` when there were none. The next POST takes the highest remaining id + 1.
 
 ### DELETE `/api/5/projects/{projectId}/connections/{connectionId}/load-effects/{loadEffectId}`
 Deletes a load effect and its internal forces. Path params `projectId`, `connectionId`, `loadEffectId`. Response 200: `integer` — the id of the deleted load effect (plain JSON number). 404 if `loadEffectId` not present.
@@ -656,7 +685,7 @@ Runs CBFEM and returns a per-connection pass/fail summary. Response: `array<ConR
 | Property (JSON) | Type | Meaning |
 |---|---|---|
 | `id` | int | Connection ID that was calculated. |
-| `passed` | bool | Overall success of the CBFEM calculation for this connection. |
+| `passed` | bool | The overall verdict: `false` when a check row (Plates, Welds, …) has `checkStatus: false`, even with the `Analysis` row at 100 %; a skipped row counts as passed. |
 | `resultSummary` | `array<CheckResSummary>` | Per-check summary rows (one per check category / load case). See "DTO: CheckResSummary". |
 
 If a connection's calculation fails, it still appears in the list with `passed=false`, and `resultSummary` carries a DIAGNOSTIC row. Read that row's message and look it up in `diagnostics.md`.
@@ -666,7 +695,7 @@ Used by both `calculate` (inside `ConResultSummary`) and `results` (inside `Conn
 
 | Property (JSON) | Type | Meaning |
 |---|---|---|
-| `checkValue` | double | Check value, but **NOT a uniform unit** — it is a **percent** for Analysis/Welds/Bolts/Anchors (e.g. `85.35` = 85.35 %) and a **small ratio** for Plates (strain). Do **not** assume 0..1 and do **not** ×100. For display, prefer `unityCheckMessage` (already GUI-formatted). (Raw `rawresults-text` is uniform 0..1 instead — see `raw-results.md`.) |
+| `checkValue` | double | The raw summary value ×100: Plates give the plastic strain in % (`checkResPlate.maxStrain` / 100, e.g. `0.0069` = 0.0069 %), Welds and Bolts the utilisation in % (e.g. `85.35` = 85.35 %), Analysis the load reached in %. Do **not** ×100 again. For display, prefer `unityCheckMessage` (already GUI-formatted). (Raw `rawresults-text` is uniform 0..1 instead — see `raw-results.md`.) |
 | `checkStatus` | bool | true = passed. |
 | `loadCaseId` | int | Load case (load effect) ID this row belongs to. |
 | `name` | string | Check category name. |
@@ -680,13 +709,15 @@ Returns detailed, structured check results per connection. Response: `array<Conn
 **It READS results, it does not produce them — `calculate` must have run in the same session.**
 Without it you still get **HTTP 200**, with every `checkRes*` array **empty** — no error, no
 message saying why. An empty `checkResPlate` therefore means *"nobody calculated"* just as often
-as *"nothing to report"*, and nothing in the response separates the two. Call `calculate` and
-read its `passed`/`resultSummary` first; treat empty arrays here as "not calculated" until you
-have.
+as *"nothing to report"*. `GET .../connections/{connectionId}/results` reads the same result and
+says which: it carries the warning `warnNotCalculated` in `messages` when the connection holds no
+results (`endpoints.md` § Reading stored results).
 
 **A write empties the stored results of the connection it changes; a write to shared project
 data empties every connection's.** `/results` then answers empty arrays for those connections
-until you calculate them again.
+until you calculate them again. **A refused write can empty them too** — a 404, or a 422 the model
+raises (a library cross-section PUT to an unknown id, or naming an unknown `mprlName`); a 422 for
+a missing field leaves them.
 - **That connection only:** any write inside it — an operation, member or load-effect POST, PUT
   or DELETE (an unmodified PUT included), `DELETE .../operations`, `apply-template`,
   `weld-sizing`, `set-load-settings`, `calculate-load-extremes`, a parameter POST or PUT (also one
@@ -701,7 +732,10 @@ until you calculate them again.
 - **Refused requests:** an operation POST/PUT or a parameter POST refused with 404, 409 or 422
   changes nothing but still empties its own connection's results; a 400 keeps them, and so does
   a parameter, load-effect, settings or connection PUT refused with 422.
-- **Reads keep them:** every GET, `results`, `rawresults-text`, `evaluate-expression`, the exports.
+- **Reads keep them:** every GET, `results`, `evaluate-expression`, the exports.
+- **A solve replaces them:** `calculate` and `rawresults-text` store their run as the connection's
+  results, so after a subset run (`?loadEffectIds=`) the stored-result reads serve only that
+  subset.
 
 So the empty answer is also the normal state mid-edit, not a fault: finish all edits, then
 calculate.
@@ -718,11 +752,11 @@ calculate.
 | `checkResConcreteBlock` | `array<CheckResConcreteBlock>` | Per concrete-block results. |
 | `bucklingResults` | `array<BucklingRes>` | Buckling analysis results. |
 | `name` | string | Connection name. |
-| `connectionID` | string (uuid) | Connection GUID. **Reads as the all-zero GUID (`00000000-0000-0000-0000-000000000000`) for an API-created (non-.ideaCon-backed) connection**, even though the connection has a real internal identifier elsewhere (`ConConnection.identifier`) — don't rely on this field being populated for API-built projects. |
+| `connectionID` | string (uuid) | **Reads the all-zero GUID (`00000000-0000-0000-0000-000000000000`) on every connection, desktop files included** — use `id`. |
 | `id` | int | Connection integer ID (set to the requested id). |
 | `messages` | `OpenMessages` | Validation / calculation errors and warnings. |
 
-Failed connections appear with `passed=false` and a `resultSummary` DIAGNOSTIC row — message meanings are in `diagnostics.md`.
+`results` carries no `passed` field; for a connection whose analysis did not run, read the `Analysis` row of `calculate` (the two cases below; message meanings: `diagnostics.md`).
 
 **"No loads on members" is reported as a message, not an HTTP error**: calculating/
 requesting results for a connection whose load effects are all inactive or deleted returns HTTP
@@ -735,8 +769,8 @@ Two details to know:
   concatenated in front of it (`"Plate clash warning Weld clash warning There are no loads on
   members"`). Test with a substring, never for an empty list.
 - In `results`, `messages.messages[]` carries the same text split into `ErrorMessage` entries,
-  each numbered **`errOperation`** — one shared number, not a load-specific one, so the number
-  does not identify this case; match on the description.
+  each numbered **`errWarningLoad`** — a number an overloaded member also uses (*"Connected member
+  is overloaded …"*), so match on the description.
 
 A connection with **no members at all** is a different case that looks similar: the `Analysis`
 row reads `CBFEM analysis failed - the solver did not produce any results.` and `messages` comes
@@ -761,9 +795,9 @@ Nested list element types:
 - `CheckResConcreteBlock`: `name` (string), `unityCheck` (double), `checkStatus` (bool), `loadCaseId` (int).
 
 - `BucklingRes`: `loadCaseId` (int), `shape` (int — buckling shape index from solver), `factor` (double — buckling factor).
-- `OpenMessages`: `messages` (array). Each message (polymorphic — its `$type` names `ErrorMessage`, `WarningMessage` or `InformationMessage`) carries `number` (`MessageNumber`, an enum string such as `errOperation`), `description` (string), `propertyName` (string), plus type-specific fields. Only `messages` appears in the JSON.
+- `OpenMessages`: `messages` (array). Each message (polymorphic — its `$type` names `ErrorMessage`, `WarningMessage` or `InformationMessage`) serializes `$type`, `number` (`MessageNumber`, an enum string such as `errWarningLoad`) and `description` only. Only `messages` appears in the JSON.
 
-`loadCaseId` on each per-element row (`CheckResPlate`, `CheckResWeld`, `CheckResBolt`, `CheckResAnchor`, `CheckResConcreteBlock`) is the load effect governing that element, so one response mixes load effects (`raw-results.md` § Multiple load effects). For one load effect: `POST .../connections/{connectionId}/calculate?loadEffectIds=<id>`, then `results`.
+`loadCaseId` on each per-element row (`CheckResPlate`, `CheckResWeld`, `CheckResBolt`, `CheckResAnchor`, `CheckResConcreteBlock`) is the load effect governing that element, so one response mixes load effects (`raw-results.md` § Multiple load effects). For one load effect: `GET .../connections/{connectionId}/results/load-effects/{loadEffectId}` after one calculation (`endpoints.md` § Reading stored results).
 
 ### POST /api/5/projects/{projectId}/connections/rawresults-text
 
@@ -804,7 +838,6 @@ Runs CBFEM and returns, for each requested connection, a JSON **string** (so the
 | `bucklings` | object (id → entry) | Buckling results. |
 | `nonconformity` | array | Nonconformity issues. |
 | `costEstimationResults` | object | Cost estimation (fields: `raw-results.md`). |
-| `prequalifiedConnectionResults` | object | Prequalified-connection results; may be absent from the JSON. |
 | `weldsDataLoadLevels` | object (id → entry) | Per-weld load-level data. |
 
 Each `summary` entry: `checkValue` (double), `checkResult`, `checkContext` (camelCase check name — `analysis`, `plate`, `bolt`, `weld`, `anchor`, `concreteBlock`, `pin`, `buckling`, `basePlateShear`, …), `msgContext` (enum string), `limit` (double), `txtMessage` (string), `tooltip`, `tooltipTitle`, `severity` (int), plus the common entry fields (`raw-results.md` § Structure of the results object). The other groups' entries are not fully expanded here (see `raw-results.md` for the most-used ones).
@@ -853,7 +886,7 @@ Deletes ALL operations for the connection, and the applied templates and the con
 Applies common material/assembly properties to every operation in the connection. Each non-null id is applied to all operations; null fields are left unchanged.
 
 - Params: `projectId` (path, GUID), `connectionId` (path, int).
-- Request body: `application/json`, `ConOperationCommonProperties` (see shared DTO below). An id the project does not hold is 422 naming it (*"Plate material 999 was not found in project data."*).
+- Request body: `application/json`, `ConOperationCommonProperties` (see shared DTO below). An id that is not a project material of the right kind (steel for `plateMaterialId`, welding for `weldMaterialId`) or not a project bolt assembly is 422 naming it (*"Plate material 999 was not found in project data."*); on a connection with no operation the PUT is 204, also for an unknown id.
 - Response: 204 No Content (no body).
 
 ### GET /api/5/projects/{projectId}/connections/{connectionId}/operations/common-properties
@@ -939,11 +972,11 @@ Abstract base of all returned material objects. Derives from `OpenElementId` whi
 | thermalConductivity | double | |
 | isDefaultMaterial | bool | |
 | orderInCode | int | |
-| stateOfThermalExpansion | enum string | None/Code/User |
-| stateOfThermalConductivity | enum string | None/Code/User |
-| stateOfThermalSpecificHeat | enum string | None/Code/User |
-| stateOfThermalStressStrain | enum string | None/Code/User |
-| stateOfThermalStrain | enum string | None/Code/User |
+| stateOfThermalExpansion | enum string | `none`/`code`/`user` |
+| stateOfThermalConductivity | enum string | `none`/`code`/`user` |
+| stateOfThermalSpecificHeat | enum string | `none`/`code`/`user` |
+| stateOfThermalStressStrain | enum string | `none`/`code`/`user` |
+| stateOfThermalStrain | enum string | `none`/`code`/`user` |
 | userThermalSpecificHeatCurvature | Polygon2D | nullable |
 | userThermalConductivityCurvature | Polygon2D | nullable |
 | userThermalExpansionCurvature | Polygon2D | nullable |
@@ -954,14 +987,14 @@ Abstract base of all returned material objects. Derives from `OpenElementId` whi
 
 ### GET /api/5/projects/{projectId}/materials
 
-Lists the project's materials — the catalog shared by all its connections, including entries no connection uses (a material stays listed after the connection that used it is deleted). Returns `200` with a JSON **array of polymorphic IOM material objects** (steel + concrete + bolt-grade + welding + headed-stud-grade mixed together). `GET .../materials` lists every kind; each `materials/{kind}` GET below lists only that kind.
+Lists the project's materials — the catalog shared by all its connections, including entries no connection uses (a material stays listed after the connection that used it is deleted). Returns `200` with a JSON **array of polymorphic IOM material objects** (steel + concrete + bolt-grade + welding + headed-stud-grade + reinforcement mixed together). `GET .../materials` lists every kind; each `materials/{kind}` GET below lists only that kind.
 
-Each element is one of: `MatSteelEc2`, `MatConcreteEc2`, `MatWeldingEc2`, `MaterialBoltGrade(Ec2)`, `MaterialHeadedStudGrade(Ec2)` (or the corresponding code-specific subclass), distinguished by `$type`.
+Each element is distinguished by `$type`: steel, concrete, welding and reinforcement as the code's variant (`MatSteelEc2`, `MatConcreteEc2`, `MatWeldingEc2`, `MatReinforcementEc2`, `MatReinforcementACI`, …), while bolt and headed-stud grades are always `MaterialBoltGrade` and `MaterialHeadedStudGrade`.
 
 ### GET /api/5/projects/{projectId}/materials/steel
 ### POST /api/5/projects/{projectId}/materials/steel
 
-GET returns `array<MatSteelEc2>` (or code variant). POST body is `ConMprlElement` (looks up `mprlName` in the steel MPRL library, adds it, answers one `MatSteelEc2` as `object`). **Every POST adds an entry and answers the id of the OLDEST entry with that name** — which may be one the project already held (a new project already has a `S 355` welding entry) — so take the id from `GET .../materials/{kind}`, not from the POST. Every material POST answers this way — concrete, welding, bolt-grade, headed-stud-grade, reinforcement, bolt-assembly — except pin, which answers the new id.
+GET returns `array<MatSteelEc2>` (or code variant). POST body is `ConMprlElement` (looks up `mprlName` in the steel MPRL library, adds it, answers one `MatSteelEc2` as `object`). **Every POST adds an entry and answers the OLDEST entry of the same kind with that name** — which may be one the project already held (a welding POST of `S 355` answers the welding `S 355` a new project holds) — so take the id from `GET .../materials/{kind}`, not from the POST. Every material POST answers this way — concrete, welding, bolt-grade, headed-stud-grade, reinforcement, bolt-assembly — except pin, which answers the new id.
 
 `MatSteelEc2` adds, on top of the shared `Material` base:
 
@@ -1053,7 +1086,7 @@ GET returns `array<MaterialHeadedStudGrade>` — on ECEN the `$type` is the BASE
 ### GET /api/5/projects/{projectId}/materials/cross-sections
 ### POST /api/5/projects/{projectId}/materials/cross-sections
 
-On v5, GET returns an array of `ConCrossSection` (`id`, `name`, `definition`) and POST returns the one `ConCrossSection` it created — `cross-sections.md` § The one trap. The IOM shape below is what **v4** answers: GET returns `200` with `array<CrossSection>` (IOM, polymorphic). Concrete subclass for added/parametric sections is `CrossSectionParameter`; other `$type`s are `CrossSectionComponent`, `CrossSectionGeneralColdFormed` and `GeneralCrossSection`.
+On v5, GET returns an array of `ConCrossSection` (`id`, `name`, `definition`) and POST returns the one `ConCrossSection` it created — `cross-sections.md` § The one trap. The IOM shape below is what **v4** answers: GET returns `200` with `array<CrossSection>` (IOM, polymorphic). Rolled, added/parametric and cold-formed sections are `CrossSectionParameter`; other (general) sections are `CrossSectionComponent`.
 
 POST body is `ConMprlCrossSection` (`mprlName` + `materialName`). It looks up the section by `mprlName` and assigns material `materialName`; on v4 it returns an IOM cross section as `object`.
 
@@ -1076,7 +1109,7 @@ Fields every v4 cross section carries:
 
 `parameters` — each array item is one of: `ParameterDouble` `{ name, value:double }`, `ParameterInt` `{ name, value:int }`, `ParameterBool` `{ name, value:bool }`, `ParameterString` `{ name, value:string }`, `ParameterReferenceElement` `{ name, value:ReferenceElement }`, distinguished by `$type`.
 
-`ReferenceElement` serializes as: `{ typeName: string, id: int }`; the resolved referenced element (e.g. the material) is available under `material.element`.
+`ReferenceElement` serializes as `{ typeName, id, element }` — `element` is the resolved object with its `$type`.
 
 ### GET /api/5/projects/{projectId}/materials/bolt-assemblies
 ### POST /api/5/projects/{projectId}/materials/bolt-assemblies
@@ -1106,7 +1139,7 @@ GET returns `array<BoltAssembly>` (IOM). POST body `ConMprlElement` (`mprlName`,
 ### Notes / behavior
 
 - Writes to one project are serialized. POST endpoints may return `422 Unprocessable Entity`; all endpoints can return `401`, `404`, `500`.
-- POST returns a **single** element, not the whole list: the first entry with that name, which for a repeated name is not the one just added (§ steel).
+- POST returns a **single** element, not the whole list: a material or bolt-assembly POST answers the oldest entry of that kind with that name, which for a repeated name is not the one just added (§ steel); a pin POST and a v5 cross-section POST answer the entry just added.
 - `Polygon2D` (`points: array<Point2D{x,y}>`) and `TemperatureCurve2D` are referenced from the `Material` base but only populated when user-defined thermal/diagram curves exist (otherwise null/empty); not expanded here.
 
 > **Not expanded in this doc** (consult the live spec if needed): Polygon2D / Point2D and TemperatureCurve2D field details (referenced by Material base; not expanded — only used for user-defined thermal/stress-strain curves); CountryCode enum members (used by code field on bolt-grade/headed-stud-grade); CrossSectionType full enum value list (over 100 members; sampled only); Concrete-specific code variant fields for non-EC2 codes (MatConcreteACI/CAN/AUS/RUS/IND/HKG/CHN/SIA) — only the EC2/base shape documented; Steel/welding/bolt-grade non-EC code-variant extra fields (AISC/CISC/AUS/RUS/CHN/IND/HKG) — base shape documented only
@@ -1181,7 +1214,7 @@ Response 200: `application/json` — a single JSON `string`: the evaluated resul
 |---|---|---|
 | key | string | Parameter identifier (the lookup key used on update). |
 | expression | string | The parameter's expression. |
-| default | string | Default expression/value. |
+| default | string | Default expression/value (null in the PUT response — read it with GET). |
 | value | any | Current value — a number, string or bool, whatever the expression evaluates to. |
 | unit | string | Display unit, read-only — follows `valueType`. |
 | valueType | `ConParameterValueType` | What the value is (`lengthComponent`, `weldSize`, `angle`, `wholeNumber`, …); `generic` when not set. |
@@ -1211,7 +1244,7 @@ Response 200: `application/json` — a single JSON `string`: the evaluated resul
 | Field | Type | Notes |
 |---|---|---|
 | key | string | Identifier of the existing parameter to update. Must match the `key` of an existing parameter or the whole request fails (422). |
-| expression | string | New expression/value to set. When non-empty, it is set as the parameter's value and evaluated. |
+| expression | string | New expression/value to set. When present (`""` included) it replaces the stored expression; leave it out to keep it. |
 | description | string | New label; omitted keeps the old one. |
 | isVisible | bool, nullable | New visibility; omitted keeps it. |
 | valueType | `ConParameterValueType` | New value type; omitted keeps it. Must suit the parameter type (422 otherwise). |
@@ -1223,7 +1256,7 @@ A field left out keeps its stored value, so an item with only `key` + `expressio
 | Field | Type | Notes |
 |---|---|---|
 | setToModel | bool | True if the validated values were written into the model. |
-| parameters | array<IdeaParameter> | The resulting parameters (see `### DTO: IdeaParameter`). Defaults to empty list. |
+| parameters | array<IdeaParameter> | Only the parameters this request updated, not all of the connection's parameters (see `### DTO: IdeaParameter`). Defaults to empty list. |
 | failedValidations | array<IdeaParameterValidationResponse> | Validation failures, if any. Defaults to empty list. |
 
 ### DTO: IdeaParameterValidationResponse
@@ -1260,7 +1293,8 @@ Get one applied template by its instance id.
 > `common-properties` GET/PUT and `load-defaults` — and acts on that one instance, also when the
 > same library template is applied twice (each instance has its own `templateId`). An id the
 > connection does not hold is 404 *"Template with id '999' was not found in connection '4'"* on
-> every one of them; a GUID there is 400. v4 takes the `libraryTemplateId` GUID instead.
+> every one of them; a GUID there is 400. On v4, `common-properties` and `load-defaults` take the
+> `libraryTemplateId` GUID, while GET by id takes the int `templateId` as on v5.
 
 ### DELETE `/projects/{projectId}/connections/{connectionId}/templates`
 Delete all templates in the connection. Removes each applied template together with its parameters, param-model links AND its operations (full delete).
@@ -1284,7 +1318,7 @@ Create a reusable template from the connection, with structured metadata.
 | name | string | From connection header, falls back to `CON-{connectionId}` |
 | designCode | string | e.g. `ECEN`, `American`, `AUS` (enum name as text) |
 | version | int | Data-contract version embedded in the template |
-| manufacturingType | string | e.g. Welded/Bolted/Mixed (as text) |
+| manufacturingType | string | flag names as text, e.g. `Welded`, `Bolted`, `WeldedAndBolted` |
 | typologyCode | string | Classified member typology, e.g. `X+;Y+` |
 | typologyCode_V2 | string | V2 typology form, e.g. `C;EX+;EY+` |
 | operationCount | int | Number of operations captured |
@@ -1300,9 +1334,9 @@ Compute the default conversion mapping needed to apply a template to this connec
 | Field | Type | Notes |
 |---|---|---|
 | template | string | The contemp template string (from `get-template` / `create-from-connection`) |
-| memberIds | array<int> | **Ordered list that positionally maps your connection's members onto the template's members, in template order.** The template's members have a fixed order — index 0 is the template's **bearing** member, index 1+ are its **attached** members. So `memberIds[0]` is mapped onto the template's bearing member, `memberIds[1]` onto the template's first attached member, etc. **Gotcha:** to apply a template (bearing + one attached member) to one attachment of your connection, you must pass **both** ids in order `[yourBearingId, yourAttachedId]`. Illustration (a joint with bearing member MAIN id 1 and two attached braces DIAG id 3, HOR id 4): `[1, 4]` maps template bearing→MAIN and the template's attached member→HOR; `[1, 3]` gives →DIAG. Passing a single id like `[4]` is wrong: that one id lands on the **bearing** slot, so the template's bearing member is remapped onto your attached member (the cut then goes the wrong way). With `[]`, mapping is by matching member **names** only — so a template attached member named "HOR" always maps onto your "HOR" and can never reach a differently-named member like "DIAG". To template two attachments on the same bearing member separately, call once per attachment with `[bearingId, attachedId]` and apply each mapping. |
+| memberIds | array<int> | **The members of your connection the mapping considers — a filter, order does not matter.** IDEA classifies them as the desktop does: it picks the **bearing** member among them, the rest are **attached**, and maps them onto the template's bearing and attached members. **Gotcha:** to apply a template (bearing + one attached member) to one attachment of your connection, pass **both** ids, `[yourBearingId, yourAttachedId]`. Illustration (a joint with bearing member MAIN id 1 and two attached braces DIAG id 3, HOR id 4): `[1, 4]` maps template bearing→MAIN and the template's attached member→HOR; `[1, 3]` gives →DIAG. Passing a single id like `[4]` is wrong: HOR is then the only member considered, so it becomes the bearing member and the template's bearing member is remapped onto it (the cut then goes the wrong way). With `[]` every member is classified; the template's bearing member maps to yours whatever the names. To template two attachments on the same bearing member separately, call once per attachment with `[bearingId, attachedId]` and apply each mapping. |
 
-- Response 200: `TemplateConversions` (see shared DTO block), always with a `conversions` list. The conversions cover **member** and **material/electrode** mappings only — there is no parameter conversion entry. Template parameters are created by the server on `apply-template`, not steered through the mapping (see the collision note on `apply-template`).
+- Response 200: `TemplateConversions` (see shared DTO block), always with a `conversions` list. The conversions cover members (with their cross-section), plate material, electrode, bolt assembly, concrete and headed-stud grade — there is no parameter conversion entry. Template parameters are created by the server on `apply-template`, not steered through the mapping (see the collision note on `apply-template`).
 
 ### POST `/projects/{projectId}/connections/{connectionId}/apply-template`
 Apply a template to the connection using a (possibly edited) mapping.
@@ -1315,10 +1349,10 @@ Apply a template to the connection using a (possibly edited) mapping.
 | mapping | `TemplateConversions` | **Required**, and so is its `conversions` list: omitted or null is 400 naming `mapping` (or `mapping.conversions`). A mapping with the wrong number of entries is 422 *"Mapping has 0 conversions but this connection/template pair expects 4. The mapping was not produced by get-default-mapping …"*. The canonical flow is two steps — call `get-default-mapping` with the same template string (`memberIds` may be empty), then pass its `TemplateConversions` response straight back in here (optionally edited). |
 
 > **Parameter-key collisions are non-destructive.** A template can carry parameters. If the
-> connection already carries a parameter with the same key as one the template creates,
-> `apply-template` succeeds and the incoming one is added under a suffixed key (e.g. `D_2`) —
-> nothing is overwritten and no key ends up duplicated. This holds whichever way the existing
-> key got there: a parameter the project owned before, or one a *previous* `apply-template`
+> connection had a template applied before, or any key collides with one the template creates,
+> `apply-template` succeeds and renames **every** parameter of the incoming template `<key>_<n>`,
+> n = the next applied-template id — nothing is overwritten and no key ends up duplicated. A key
+> collides whichever way the existing key got there: a parameter the project owned before, or one a *previous* `apply-template`
 > created. Read the full set with `GET .../parameters?includeHidden=true` after applying.
 >
 > This suffixing is also the mechanism for independent parameters per attachment: apply the
@@ -1408,10 +1442,10 @@ Reset the template's parameters to their default expressions and re-validate. Ap
 
 | Field (camelCase) | Type | Notes |
 |---|---|---|
-| libraryTemplateId | string (GUID) | Library template id; same GUID reused when the same template is applied multiple times — the `{templateId}` of the per-template routes on v4 |
+| libraryTemplateId | string (GUID) | Library template id; same GUID reused when the same template is applied multiple times — the `{templateId}` of v4's `common-properties` and `load-defaults` |
 | templateId | int | Unique instance id of the template within the connection — the `{templateInstanceId}` of GET-by-id and the `{templateId}` of every per-template route on v5 |
-| members | array<`ConMember`> | **Swagger declares this as `array<ConItem>` (just `id`/`name`/`active`), but the entries are full `ConMember` objects** (after `apply-template`, and in `GET .../templates`): each carrying a `$type` discriminator naming `ConMember` plus `isContinuous`, `crossSectionId`, `connectedBy`, `mirrorY`/`mirrorZ`, `isBearing`, `position`, `model`, `stiffnessAnalysis` — the full shape documented under DTO: ConMember above, not the thin `ConItem`. |
-| operations | array<`ConItem`> (per swagger) | Operations used in the template. Whether entries carry more than the swagger `ConItem` fields is not documented — read them defensively, as for `members`. |
+| members | array<`ConMember`> | **Swagger declares this as `array<ConItem>` (just `id`/`name`/`active`), but the entries are full `ConMember` objects** (after `apply-template`, and in `GET .../templates`): each carrying a `$type` discriminator naming `ConMember` plus `isContinuous`, `crossSectionId`, `connectedBy`, `mirrorY`/`mirrorZ`, `isBearing`, `position`, `model`, `stiffnessAnalysis` — the full shape documented under DTO: ConMember above, not the thin `ConItem`; `position`, `model` and `stiffnessAnalysis` are null here, so read them from GET members. |
+| operations | array<`ConOperation`> | Operations used in the template, as `ConOperation` objects: `$type`, `id`, `name`, `active`, `isImported`, `operationType` (swagger declares `ConItem`). |
 | parameterKeys | array<string> | Parameter identifiers used in the template |
 | commonProperties | `ConOperationCommonProperties` | Common weld/plate/bolt-assembly ids (see above) |
 
@@ -1421,7 +1455,7 @@ Reset the template's parameters to their default expressions and re-validate. Ap
 
 | Field | Type | Notes |
 |---|---|---|
-| conversions | array<`BaseTemplateConversion`> | Polymorphic list; entries carry `$type` discriminators |
+| conversions | array<`BaseTemplateConversion`> | Polymorphic list; entries carry `$type` discriminators except a headed-stud-grade entry, which has none — send the entries back as received |
 | countryCode | string | Country/design-code context of the conversions |
 
 `BaseTemplateConversion` (base) fields: `originalValue` (string), `originalTemplateId` (string), `newValue` (string), `description` (string), `newTemplateId` (string).
@@ -1469,7 +1503,7 @@ See **DTO: ConDesignSet** below.
 
 Classifies the typology of the specified open connection and proposes matching design items (templates) from the library, filtered by the supplied search parameters. The connection's design code is taken from the connection itself; the search parameters only restrict which sets and which structural features are required/excluded.
 
-- Path params: `projectId` (string, GUID of the open project), `connectionId` (integer, opaque CBFEM connection id).
+- Path params: `projectId` (string, GUID of the open project), `connectionId` (integer, `ConConnection.id`).
 - Request body (application/json): `ConConnectionLibrarySearchParameters`.
 - Response 200 (application/json): `array<ConDesignItem>`.
 
@@ -1487,7 +1521,7 @@ See **DTO: ConConnectionLibrarySearchParameters** and **DTO: ConDesignItem** bel
 Returns the connection template for a design item as a `text/plain` string that is **Base64-encoded** — Base64-decode the body to get the `<ConnectionTemplate>` XML (it is NOT raw XML and NOT JSON). If the design item has no template, an empty 200 body is returned. Returns 404 if the design item id is not found in the library.
 
 - Query params: `designSetId` (string, GUID — accepted but the lookup is performed by item id), `designItemId` (string, GUID).
-- Response 200 (text/plain): `string` (connection template XML).
+- Response 200 (text/plain): the template in its stored (Base64) form.
 
 ---
 
@@ -1504,7 +1538,7 @@ Returns the preview picture of a design item as a PNG image (binary file stream;
 
 Generates a template from the specified open connection (including a rendered preview picture and the embedded project bytes) and publishes it as a new design item into the user's Private or Company design set. Returns `true` on success.
 
-- Path params: `projectId` (string, GUID of the open project), `connectionId` (integer, opaque CBFEM connection id).
+- Path params: `projectId` (string, GUID of the open project), `connectionId` (integer, `ConConnection.id`).
 - Request body (application/json): `ConTemplatePublishParam`.
 - Response 200 (application/json): `boolean`.
 
@@ -1569,7 +1603,7 @@ Behavior notes: if `name` is omitted the connection header name (or `CON-{connec
 
 ## Conversion
 
-Endpoints for converting a Connection project to a different national design code. **A project converts to any target listed under `change-code` except its own code, with the two exceptions below; `ecen` is never a target.** Asking for the code the project already has is 422 *"The project is already in design code 'American'."* on both endpoints — also for an `ecen` project asking for `ecen`. **A pin an operation uses blocks the conversion, whatever the target:** 422 naming the pins on both endpoints. A pin no operation uses does not block, and it is dropped from the converted project. **A reinforcement or headed-stud material blocks `change-code`, used or not:** 422 naming the material (*"Unsupported material B 500B"*, *"… SD1"*); `get-default-mapping` still answers 200. All endpoints require the `ClientId` header.
+Endpoints for converting a Connection project to a different national design code. **A project converts to any target listed under `change-code` except its own code, with the exceptions below; `ecen` is never a target.** Asking for the code the project already has is 422 *"The project is already in design code 'American'."* on both endpoints — also for an `ecen` project asking for `ecen`. **A pin an operation uses blocks the conversion, whatever the target:** 422 naming the pins on both endpoints. A pin no operation uses does not block, and it is dropped from the converted project. **A reinforcement or headed-stud material blocks `change-code`, used or not, also to a code that offers that anchor type:** 422 naming the material (*"Unsupported material B 500B"*, *"… SD1"*); `get-default-mapping` still answers 200. **An anchor grid of a type the target code does not offer blocks both endpoints** (which code offers which type: `grids.md` § anchor-grid: choosing the anchor type): 422 *"Design code 'Canada' does not offer HookedAnchor anchors, so a project containing them cannot be converted to it."* All endpoints require the `ClientId` header.
 
 **Review and set every `targetValue` before `change-code`.** `get-default-mapping` suggests from a table keyed on the item's name; a name the table does not hold gets one generic value of the target code (e.g. `A36` for steel, `W16X36` for `canada` sections) — the common case for a non-Eurocode source, and possible for a Eurocode one (`HEB200` → `W21X68`). `change-code` applies the values exactly as you send them, cross-sections included; a name the target library does not hold is 422 *"Cross section '…' was not found in the MPRL database"*.
 
@@ -1580,23 +1614,23 @@ Both endpoints exchange the same DTO, `ConConversionSettings` — it is the resp
 
 ### GET /api/5/projects/{projectId}/get-default-mapping
 
-Returns default conversion mappings from the source project's materials to the requested target design code. For each distinct material/cross-section/fastener in the project it produces a `ConversionMapping` whose `sourceValue` is the existing name and `targetValue` is the suggested replacement in the target code (how it is chosen: § Conversion).
+Returns default conversion mappings from the source project's materials to the requested target design code. For each distinct steel, welding and bolt-grade material, bolt assembly (`fasteners`) and cross-section, plus a `concrete` list, it produces a `ConversionMapping` whose `sourceValue` is the existing name and `targetValue` is the suggested replacement in the target code (how it is chosen: § Conversion). Reinforcement and headed-stud materials get no entry.
 
 - Path param: `projectId` — GUID of the opened project.
 - Query param: `countryCode` — target design code, a `CountryCode` enum (serialized/accepted as a camelCase string; see enum below).
 - Response 200 (`application/json`): `ConConversionSettings`.
-- Errors: 401 (missing/invalid `ClientId`), 404 (project not found), 422 (the project already has that code, an operation uses a pin, or `countryCode=none` — *"A target design code must be specified."*), **501** for a target that is not a conversion target (`ecen` from any other code, `sia`: *"Conversion to design code 'SIA' is not supported."*).
+- Errors: 401 (missing/invalid `ClientId`), 404 (project not found), 422 (the project already has that code, an operation uses a pin, an anchor type the target does not offer, or `countryCode=none` — *"A target design code must be specified."*), **501** for a target that is not a conversion target (`ecen` from any other code, `sia`: *"Conversion to design code 'SIA' is not supported."*).
 - This project-level conversion `get-default-mapping` works on an empty project and returns the mapping for the project's library materials. The connection-level template endpoints (`get-template`, the connection-level `get-default-mapping`, `create-from-connection`) are the ones that need a connection with content — on a brand-new empty connection they return 500.
 
 ### POST /api/5/projects/{projectId}/change-code
 
-Applies the supplied conversion table and rewrites the project's materials/cross-sections/fasteners to the target design code in place. The server validates that **every** material (Steel, Welds, Concrete, BoltGrade), bolt assembly, and cross-section present in the project has a corresponding `sourceValue` entry in the request (case-insensitive); any missing entry yields 422 listing the missing items.
+Applies the supplied conversion table and rewrites the project's materials/cross-sections/fasteners to the target design code in place. The server validates that **every** material (Steel, Welds, Concrete, BoltGrade), bolt assembly, and cross-section present in the project has a corresponding `sourceValue` entry in the request; any missing entry yields 422 listing the missing items. Spell `sourceValue` exactly: a case-different value passes the check but converts to the target of the first entry of that kind.
 
 - Path param: `projectId` — GUID of the opened project.
 - Request body (`application/json`): `ConConversionSettings`. `targetDesignCode` selects the conversion routine.
 - Response: **204 No Content** on success. The project is mutated server-side; no body is returned.
 - **`steelEdition` is reset to the target code's default** (§ `ConProjectData` → `steelEdition`) on the project and every connection. Set the edition you want with `PUT /projects/{projectId}` after the conversion.
-- Errors: 401, 404, 422 (the project already has that code, an operation uses a pin, a reinforcement or headed-stud material in the project, `none`/`sia` as target, or a conversion list missing an entry — *"Missing conversions: Missing Steel: 'S 355'"*), 501 (`ecen` as target).
+- Errors: 401, 404, 422 (the project already has that code, an operation uses a pin, an anchor type the target does not offer, a reinforcement or headed-stud material in the project, `none`/`sia` as target, or a conversion list missing an entry — *"Missing conversions: Missing Steel: 'S 355'"*), 501 (`ecen` as target).
 - Supported `targetDesignCode` values: `canada`, `australia`, `rus`, `chn`, `india`, `hkg`, `american` — any of them except the project's own code.
 - **Read a converted cross-section's steel from the model, not from its definition**: after the conversion `GET .../materials/cross-sections` still names the source steel in `definition.materialName` (e.g. `S 355`), while the model and `export-iom-connection-data` carry the mapped one (e.g. `A36`). Before re-posting such a definition, set `materialName` to a steel from `GET .../materials/steel`.
 
@@ -1658,7 +1692,7 @@ Exports the connection as IOM XML. The response body is a raw XML **string** (`C
 Parameters:
 - `projectId` (path, string/GUID) — opened project id.
 - `connectionId` (path, int) — connection to export.
-- `version` (query, string, optional) — when provided, the IOM model is downgraded to that schema version via the IOM version downgrade before being returned (e.g. `"2.0.0"` is normalized to `"2"`). Omit it to get the current/native version.
+- `version` (query, string, optional) — when provided, the IOM model is downgraded to that schema version via the IOM version downgrade before being returned (e.g. `"2.0.0"` is normalized to `"2"`). Omit it to get the current/native version (the root `<Version>` names it, e.g. `3.3.6`). `version=3.3.5` writes each weld as one `Start`/`End` pair, taken from its first line, instead of `Geometry` (`WeldData` below).
 
 The XML deserializes to **`OpenModelContainer`**. One level deep:
 
@@ -1702,17 +1736,17 @@ Selected nested DTOs, one level deep:
 
 **`BeamData`** — `Name` (string), `Plates` (array of PlateData), `CrossSectionType` (string), `MprlName` (string), `OriginalModelId` (string), `Cuts` (array of CutData), `IsAdded` (bool), `AddedMemberLength` (double), `IsNegativeObject` (bool), `AddedMember` (ReferenceElement), `MirrorY` (bool), `RefLineInCenterOfGravity` (bool), `IsBearingMember` (bool), `AutoAddCutByWorkplane` (bool). (Plus `Id` from `OpenElementId`.)
 
-**`PlateData`** — `Id` (int), `Name` (string), `Thickness` (double), `Material` (string), `OutlinePoints` (array of Point2D), `Origin` (Point3D), `AxisX`/`AxisY`/`AxisZ` (Vector3D), `Region` (string, SVG; the outer outline only — no openings), `Geometry` (Region2D: `outline` + `openings`), `OriginalModelId` (string), `IsNegativeObject` (bool — `true` on a negative plate, a cutting tool). **`OutlinePoints` comes back `null` in practice — the real outline is in `Geometry.outline`: `{startPoint: Point2D, segments: [{$type: LineSegment2D|ArcSegment2D, endPoint, ...}]}`, plate-frame 2D. World = `Origin + u·AxisX + v·AxisY` per vertex. The outline lies on the plate MIDSURFACE (thickness is centred on that plane; apply ±Thickness/2 along AxisZ for faces).**
+**`PlateData`** — `Id` (int), `Name` (string), `Thickness` (double), `Material` (ReferenceElement), `OutlinePoints` (array of Point2D), `Origin` (Point3D), `AxisX`/`AxisY`/`AxisZ` (Vector3D), `Region` (string, SVG; the outer outline only — no openings), `Geometry` (Region2D: `outline` + `openings`), `OriginalModelId` (string), `IsNegativeObject` (bool — `true` on a negative plate, a cutting tool). **`OutlinePoints` comes back `null` in practice — the real outline is in `Geometry.outline`: `{startPoint: Point2D, segments: [{$type: LineSegment2D|ArcSegment2D, endPoint, ...}]}`, plate-frame 2D. World = `Origin + u·AxisX + v·AxisY` per vertex. The outline lies on the plate MIDSURFACE (thickness is centred on that plane; apply ±Thickness/2 along AxisZ for faces).**
 
-**`WeldData`** — `Id` (int), `Name` (string), `Thickness` (double), `Material` (ReferenceElement — the weld material, `Id` `0` = automatic), `WeldType` (WeldType enum), **`IsIntermittent` (bool)**, **`ConnectedParts` (array of ReferenceElement** — each `{TypeName, Id}`, e.g. `{BeamData, 1}` + `{PlateData, 7}`; not a list of id strings), `Start` (Point3D), `End` (Point3D). `WeldType` serializes as a named enum (no raw ints), in IOM's own vocabulary — `Bevel`, `PJP`, `DoubleFillet` — which is NOT the REST spelling (`cjp`, `pjp`, `doubleFillet`); do not match the two by string. The stitch/intermittent character is carried separately in **`IsIntermittent`** (NOT folded into `WeldType`), so a stitch fillet reads `DoubleFillet` + `isIntermittent:true`. Read `isIntermittent`, not `weldType`, to detect stitch welds.
+**`WeldData`** — `Id` (int), `Name` (string), `Thickness` (double), `Material` (ReferenceElement — the weld material, `Id` `0` = automatic), `WeldType` (WeldType enum), **`ConnectedParts` (array of ReferenceElement** — each `{TypeName, Id}`, e.g. `{BeamData, 1}` + `{PlateData, 7}`; not a list of id strings), **`Geometry`** (a list of `<Line>` items, each with `<Start>`/`<End>` Point3D in world metres — one per straight segment of the weld), **`EdgePart`** (ReferenceElement — the connected part whose outline holds the welded edge; left out when that is ambiguous) and **`Intermittent`** (present only on a stitch weld: `<Pattern>Chain</Pattern>`, `<Length>` = stitch length, `<Pitch>` = stitch length + gap). `WeldType` serializes as a named enum (no raw ints), in IOM's own vocabulary — `Bevel`, `PJP`, `DoubleFillet` — which is NOT the REST spelling (`cjp`, `pjp`, `doubleFillet`); do not match the two by string. The stitch character is the presence of **`Intermittent`**, not folded into `WeldType`: a stitch fillet reads `DoubleFillet` + an `Intermittent` element, a continuous one has none (the enum also lists `intermittent`; a stitch weld is written with its base type).
 
-**`ConcreteBlockData`** — `Id` (int), `Name` (string), `Material` (ReferenceElement — `MatConcrete`), `Length` / `Width` (double — the plan size along the host plate's local x / y), `Height` / `Depth` (double — both the block height), `Center` (Point3D), `OutlinePoints` (array of Point2D), `Origin` (Point3D), `AxisX`/`AxisY`/`AxisZ` (Vector3D), `Region` (string SVG), `OriginalModelId` (string). Unlike PlateData, the block's outline IS in `OutlinePoints` (it has no `Geometry`); `Depth` extrudes along AxisZ. These are the elements `export-iom` writes; this endpoint lists each block (and each weld) only as a bare `{"id": N}` — `grids.md` § anchor-grid specifics.
+**`ConcreteBlockData`** — `Id` (int), `Name` (string), `Material` (ReferenceElement — `MatConcrete`), `Length` / `Width` (double — the plan size along the host plate's local x / y), `Height` / `Depth` (double — both the block height), `Center` (Point3D), `OutlinePoints` (array of Point2D), `Origin` (Point3D), `AxisX`/`AxisY`/`AxisZ` (Vector3D), `Region` (string SVG), `OriginalModelId` (string). Unlike PlateData, the block's outline IS in `OutlinePoints` (it has no `Geometry`); `Depth` extrudes along AxisZ. These are the elements the XML exports write; this endpoint in JSON lists each block (and each weld) only as a bare `{"id": N}` — `grids.md` § anchor-grid specifics.
 
 **`FoldedPlateData`** — `Plates` (array of PlateData), `Bends` (array of BendData).
 
 **`BendData`** — `Plate1Id` (int), `Plate2Id` (int), `Radius` (double), `Point1OfSideBoundary1`/`Point2OfSideBoundary1` (Point3D), `EndFaceNormal1` (Vector3D), `Point1OfSideBoundary2`/`Point2OfSideBoundary2` (Point3D).
 
-**`CutBeamByBeamData`** — `Name` (string), `ModifiedObject` (ReferenceElement), `CuttingObject` (ReferenceElement), `IsWeld` (bool), `WebWeld` (WeldDefinition), `FlangeWeld` (WeldDefinition), `Offset` (double), `Method` (CutMethod enum), `Orientation` (CutOrientation enum), `PlaneOnCuttingObject` (DistanceComparison enum), `CutPart` (CutPart enum), `ExtendBeforeCut` (bool).
+**`CutBeamByBeamData`** — `Name` (string), `ModifiedObject` (ReferenceElement), `CuttingObject` (ReferenceElement), `IsWeld` (bool), `WebWeld` (WeldDefinition), `FlangeWeld` (WeldDefinition), `Offset` (double), `Method` (CutMethod enum), `Orientation` (CutOrientation enum), `PlaneOnCuttingObject` (DistanceComparison enum), `CutPart` (CutPart enum), `ExtendBeforeCut` (bool — the value the engine uses, also for a cut that leaves the choice to it: `cuts.md` § `extendMember`). In this endpoint's JSON a cut is only `{id, name}`; the fields listed are the XML export's.
 
 Enums serialize as camelCase strings: `WeldType` (notSpecified, fillet, doubleFillet, bevel, pjp, pjpRear, lengthAtHaunch, filletRear, contact, intermittent), `CutOrientation` (default, parallel, perpendicular), `CutMethod` (boundingBox, surface, mitre, surfaceAll), `CutPart` (begin, end), `DistanceComparison` (closer, farther, same).
 
@@ -1730,20 +1764,22 @@ The only export channel that carries **solids together with element names**.
 
 | entity | element |
 |---|---|
-| `IFCBEAM`, `IFCMEMBER`, `IFCCOLUMN` | member |
+| `IFCBEAM` | member |
 | `IFCPLATE` | plate |
-| `IFCMECHANICALFASTENER` | bolt |
-| `IFCFASTENER` | weld when its `ObjectType` (arg 5) is `WELD`, else bolt |
+| `IFCMECHANICALFASTENER` | bolt and anchor |
+| `IFCFOOTING` | concrete block |
+| `IFCFASTENER` | weld (`ObjectType`, arg 5, is `WELD`) |
 
 Name is **arg 3**, description arg 4: `#773=IFCPLATE('guid',#5,'PL',$,…)` → `PL`.
 
 Geometry: product **arg 7** → `IFCPRODUCTDEFINITIONSHAPE` → `IFCSHAPEREPRESENTATION` → items.
-IDEA emits **`IFCFACETEDBREP`** — sometimes wrapped in `IFCMAPPEDITEM` (adds a transform) or
+Steel bodies are **`IFCFACETEDBREP`** (a concrete block is an `IFCEXTRUDEDAREASOLID`) — sometimes wrapped in `IFCMAPPEDITEM` (adds a transform) or
 `IFCBOOLEANRESULT` (first operand is the positive body). Each faceted brep references one
 `IFCCLOSEDSHELL` whose single argument is the face list.
 
 Cuts and plate openings arrive **baked into the shell**. **Bolt and anchor holes are the
-exception**: each is an `IFCOPENINGELEMENT` tied to its plate by an `IFCRELVOIDSELEMENT`, so a
+exception**: each is an `IFCOPENINGELEMENT` tied to its plate, or to the member's `IFCBEAM` when the hole
+is in a member, by an `IFCRELVOIDSELEMENT`, so a
 reader that renders the shell alone draws the plates without their holes — subtract the openings.
 A `reinforcement` anchor has no opening and leaves the plate whole. Negative volumes have no
 product — they are cutting tools, not bodies; a member they cut is an `IFCBOOLEANRESULT` whose
@@ -1798,7 +1834,7 @@ The multi-connection endpoints validate the ids before rendering, so send only i
 Generates a single combined PDF report covering multiple connections.
 
 - Path param: `projectId` (Guid as string).
-- Request body: `array<integer>` — a required JSON array of connection ids. These are the per-project connection ids (the `id` on `ConConnection`), not the opaque solver ids. See the id-validation rule above the endpoint list.
+- Request body: `array<integer>` — a required JSON array of connection ids. These are the `id` of `ConConnection`, as in every `{connectionId}` route. See the id-validation rule above the endpoint list.
 - Response 200: binary PDF bytes. `Content-Type: application/octet-stream`, filename `Connection_{id1}-{id2}-..._{timestamp}.pdf`.
 - Errors: 401 (missing/invalid ClientId), 404, 422, 500 — bodies are `ProblemDetails`.
 
@@ -1817,7 +1853,7 @@ HTML report for a single connection, packaged as a ZIP archive (the full working
 - Request body: none (GET).
 - Response 200: binary ZIP bytes. `Content-Type: application/octet-stream`, filename `Connection_{connectionId}_{timestamp}.zip`.
 - Note: HTML report generation is blocked for Trial or Education licenses — those fail with an authorization error (401 or 500), not an empty ZIP.
-- Errors: 401 / 404 / 500 as `ProblemDetails`.
+- Errors: 401 / 404 (project) / 422 (connection id) / 500 as `ProblemDetails`.
 
 ### GET /api/5/projects/{projectId}/connections/{connectionId}/reports/pdf
 PDF report for a single connection.
@@ -1825,7 +1861,7 @@ PDF report for a single connection.
 - Path params: `projectId` (Guid as string), `connectionId` (integer).
 - Request body: none (GET).
 - Response 200: binary PDF bytes. `Content-Type: application/octet-stream`, filename `Connection_{connectionId}_{timestamp}.pdf`.
-- Errors: 401 / 404 / 500 as `ProblemDetails`.
+- Errors: 401 / 404 (project) / 422 (connection id) / 500 as `ProblemDetails`.
 
 ### GET /api/5/projects/{projectId}/connections/{connectionId}/reports/word
 Word report for a single connection.
@@ -1833,7 +1869,7 @@ Word report for a single connection.
 - Path params: `projectId` (Guid as string), `connectionId` (integer).
 - Request body: none (GET).
 - Response 200: binary Word (.docx) bytes. `Content-Type: application/octet-stream`, filename `Connection_{connectionId}_{timestamp}.docx`.
-- Errors: 401 / 404 / 500 as `ProblemDetails`.
+- Errors: 401 / 404 (project) / 422 (connection id) / 500 as `ProblemDetails`.
 
 ### Notes on shapes
 - There are no named request/response DTO classes for this group. The two POST bodies are plain `array<int>` (serialized as a JSON array of integers, e.g. `[1, 3]`). All success responses are binary file streams, not JSON, so the global camelCase serialization rules do not apply to the success payloads.

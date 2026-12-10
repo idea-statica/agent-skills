@@ -117,9 +117,9 @@ def main(idea_con_path: str) -> None:
             for chk in s.get("resultSummary") or []:
                 if chk.get("skipped"):
                     continue
-                # NOTE: checkValue is NOT a uniform 0..1 ratio. Depending on the check it
-                # may be a percentage (Analysis=100.0, Welds=98.0) or a small ratio
-                # (Plates=0.0069). The service already provides a formatted, human-readable
+                # NOTE: checkValue is a percent, not a 0..1 ratio, and not the same quantity
+                # on every row (Analysis=100.0 load reached, Welds=98.0 utilisation,
+                # Plates=0.0069 plastic strain in %). The service already provides a formatted, human-readable
                 # string in unityCheckMessage (e.g. "98.0 < 100%") — prefer it for display.
                 ok = "ok" if chk.get("checkStatus") else "NOT OK"
                 msg = chk.get("unityCheckMessage") or f"checkValue={chk.get('checkValue')}"

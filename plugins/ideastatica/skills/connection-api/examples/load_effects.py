@@ -100,11 +100,11 @@ class ConnectionApi:
             json=load_effect,
         )
         resp.raise_for_status()
-        return resp.json()  # ConLoadEffect (with server-assigned id)
+        return resp.json()  # ConLoadEffect (as stored: server-assigned id, every row)
 
     def update_load_effect(self, project_id: str, connection_id: int, load_effect: dict) -> dict:
         # PUT body is a ConLoadEffect; its `id` selects which load effect to update.
-        # name, active and member loadings are applied; the body is echoed back on 200.
+        # name, active and member loadings are applied; 200 answers the whole stored load effect.
         # An omitted `active` is true, so a PUT without it re-activates the load
         # effect: send the target's own `active` unless you mean to change it.
         resp = self.session.put(
@@ -112,7 +112,7 @@ class ConnectionApi:
             json=load_effect,
         )
         resp.raise_for_status()
-        return resp.json()  # ConLoadEffect (echoed)
+        return resp.json()  # ConLoadEffect (as stored, every row)
 
     def set_load_settings(self, project_id: str, connection_id: int, settings: dict) -> dict:
         # Body is a ConLoadSettings { loadsInEquilibrium, loadsInPercentage }.
@@ -162,8 +162,8 @@ def build_member_loadings(members: list[dict], known_slots: dict | None = None) 
       - memberId   <- ConMember.id
       - position   <- read from an existing load effect when there is one
         (known_slots): the first load effect that loads a member fixes the end
-        it accepts (reference/io-shapes.md, LoadEffect). A member no load effect
-        has loaded yet accepts either end, so the fallback below is free. A wrong
+        it accepts (reference/io-shapes.md, LoadEffect). On a connection without
+        load effects a member accepts either end, so the fallback below is free. A wrong
         end is refused with 422
         "Defined member loading Member:N, Position:X is not defined in
         connection M". NOTE a loading is a vector in the member LCS at a
@@ -175,8 +175,8 @@ def build_member_loadings(members: list[dict], known_slots: dict | None = None) 
         NOTE: ConLoadEffectPositionEnum wire values are PascalCase
         ("Begin"/"End"), unlike ConMember.connectedBy's lowercase — don't mix
         the two up (input binding is in fact case-insensitive, but emit
-        PascalCase). Members omitted from memberLoadings are NOT an error; GET
-        the load effect back to see the rows it stored. Send all six sectionLoad
+        PascalCase). Members omitted from memberLoadings are NOT an error; the
+        POST answer is the stored load effect, zero rows included. Send all six sectionLoad
         components, spelled exactly. See reference/io-shapes.md § LoadEffect.
       - sectionLoad components n/vy/vz/mx/my/mz (ConLoadEffectSectionLoad).
     """
@@ -216,7 +216,7 @@ def print_summary(summaries: list[dict]) -> None:
         for chk in s.get("resultSummary") or []:
             if chk.get("skipped"):
                 continue
-            # checkValue is not a uniform 0..1 ratio; use the preformatted message.
+            # checkValue is a percent, a different quantity per row; use the preformatted message.
             ok = "ok" if chk.get("checkStatus") else "NOT OK"
             msg = chk.get("unityCheckMessage") or f"checkValue={chk.get('checkValue')}"
             print(f"    - {chk.get('name')}: {msg} [{ok}]")
@@ -251,7 +251,7 @@ def main(idea_con_path: str) -> None:
 
         # 2) Read existing load effects (so we have an id to PUT later) — and, more
         #    importantly, learn which (memberId, position) slots this connection
-        #    actually registers. That is not derivable from connectedBy; see
+        #    actually registers (a desktop model fixes them per member); see
         #    build_member_loadings(). A model imported with results has at least one LE.
         existing = api.get_load_effects(project_id, connection_id)
         print(f"Existing load effects: {[(le['id'], le.get('name')) for le in existing]}")

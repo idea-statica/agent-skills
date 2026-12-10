@@ -20,7 +20,7 @@ Notes on the result shape (per io-shapes.md, Calculation group):
   - Buckling results carry a buckling `factor` (not a unity check); we report the
     smallest (worst) factor.
   - Welds / bolts / anchors each carry a `unityCheck` (utilisation, in percent).
-  - The summary rows carry `checkValue` (utilization) + `checkStatus`.
+  - The summary rows carry `checkValue` (in %) + `checkStatus`.
 
 Prereqs:
   - The Connection REST API service running locally (default http://localhost:5000).
@@ -181,9 +181,9 @@ def print_buckling(rows: list) -> None:
 
 def print_summary_rows(rows: list) -> None:
     """CheckResSummary rows: checkValue, checkStatus, loadCaseId, name, unityCheckMessage,
-    skipped. IMPORTANT: in the simplified endpoints `checkValue` is NOT a uniform unit —
-    it is a percent for Analysis/Welds (e.g. 85.35) but a small ratio for Plates
-    (e.g. 0.006). So we do NOT compute a number from it; we display the preformatted
+    skipped. IMPORTANT: in the simplified endpoints `checkValue` is a percent, but not the
+    same quantity on every row — the utilisation for Welds (e.g. 85.35), the plastic strain
+    for Plates (e.g. 0.006 = 0.006 %). So we do NOT compute a number from it; we display the preformatted
     `unityCheckMessage` (which matches the GUI) and fall back to the raw checkValue only
     for context. Skipped rows must be ignored entirely."""
     all_ok = True

@@ -16,8 +16,8 @@ What this example does:
 WHY ASYNC — it is not faster; the solver takes just as long. It buys three things:
   - No long-held request. The synchronous POST .../connections/calculate keeps the
     socket open for the whole solve (minutes on a large project), so the client needs a
-    timeout longer than the run; dropping it cancels the calculation and can leave partial
-    results (reference/endpoints.md § Calculation). calculate-async answers 202
+    timeout longer than the run; dropping it cancels the calculation and leaves the
+    connection with no results (reference/endpoints.md § Calculation). calculate-async answers 202
     immediately.
   - Visible progress. The job's `message` names the load effect and solver iteration
     being computed right now; a synchronous call is a black box until it returns.
@@ -126,8 +126,9 @@ class ConnectionApi:
         return resp.json()
 
     def cancel_job(self, project_id: str, job_id: str) -> dict:
-        # 202; poll get_job until terminal, then read POST .../connections/results per
-        # connection — reference/endpoints.md § CalculationJobs.
+        # 202; poll get_job until terminal, then calculate again every connection the job did
+        # not finish (GET .../connections/{id}/results shows warnNotCalculated on those)
+        # — reference/endpoints.md § CalculationJobs.
         resp = self.session.delete(f"{self.base}/projects/{project_id}/calculation-jobs/{job_id}")
         resp.raise_for_status()
         return resp.json()

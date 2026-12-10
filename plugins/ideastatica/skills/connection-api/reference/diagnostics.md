@@ -11,26 +11,28 @@ Pick the channel by what you're checking — they do NOT all show the same thing
 
 | channel | endpoint | shows | blind to |
 |---|---|---|---|
-| **IOM data** | `GET …/export-iom-connection-data` (JSON by default, XML on `Accept: application/xml`) | plates with their outlines; COUNTS of welds (contacts among them), bolt/anchor grids, concrete blocks | work-planes; **a weld or contact is a bare `{"id": N}` — no type, size, material or parts**, so this channel counts them and cannot tell one from another |
-| **IOM full** | `GET …/export-iom` (XML) | **the only channel carrying a weld's LINE**: `<WeldData>` with `<Start>`/`<End>` (world, m), `<WeldType>`, `<Thickness>`, `<IsIntermittent>`, `<ConnectedParts>` | — |
-| **scene** | `GET …/presentations/text` (JSON) | solids/holes, blocks, **welds (meshed)**, and an identity on nearly every group | bolts (only holes); nothing NAMES a part — the scene carries ids, not names |
+| **IOM data** | `GET …/export-iom-connection-data` (JSON by default, XML on `Accept: application/xml`) | plates with their outlines; COUNTS of welds (contacts among them), bolt/anchor grids, concrete blocks | work-planes; **in JSON a weld or contact is a bare `{"id": N}`** — with `Accept: application/xml` every weld comes whole (`<WeldData>`, lines included) |
+| **IOM full** | `GET …/export-iom` (XML) | the weld fields of connection-data XML: `<WeldData>` with `<Geometry>` lines (`<Start>`/`<End>`, world, m), `<WeldType>`, `<Thickness>`, `<Intermittent>` on a stitch weld, `<ConnectedParts>` | **the welds of an operation that cuts a member** (a `cut`, a desktop end plate) |
+| **scene** | `GET …/presentations/text` (JSON) | solids/holes, blocks, **welds (meshed)**, and an identity on nearly every group | bolts (only holes); only a member group carries a name — plates, welds and bolt grids carry ids |
 | **wrapper** | the POST/PUT response | `issues[]`, `addedWithoutIssues` | everything else — do not trust alone |
 
-**To measure a weld's LENGTH, read `export-iom`, not connection-data.** connection-data lists
-each weld as a bare `{"id": N}`, while `export-iom` gives every `<Start>`/`<End>`. A reader that
-defaults a missing coordinate to `0` therefore reads EVERY weld as zero-length.
+**To measure a weld's LENGTH, read `export-iom-connection-data` with `Accept: application/xml`.**
+In JSON it lists each weld as a bare `{"id": N}`; the XML gives every weld's lines under
+`<Geometry>`, and `export-iom` leaves out the welds of an operation that cuts a member. A reader that defaults a missing coordinate to `0` therefore reads EVERY weld as
+zero-length — and so does one that looks for `<Start>`/`<End>` directly under `<WeldData>`
+(that flat shape is what `?version=3.3.5` returns).
 Note the element is `<WeldData>`, not `<Weld>`.
 
 **One operation can produce SEVERAL welds.** A weld whose FIRST operand is a bare member
 (`{memberId}` without `plateSubIndex`) welds every wall of that member: one `edgeToSurface` operation on an
 I-section yields three `<WeldData>` entries sharing the operation's name (two flanges and a
-web). Count `<WeldData>`, never operations.
+web). Count `<WeldData>` in connection-data XML, never operations.
 
 A foundation block a grid creates (`blockType: "new"`) appears in IOM as a `ConcreteBlockData`
-entry (and in the scene). A `contact` operation rides in the weld collection — there is no separate one — but
-only **`export-iom`** identifies it: a `<WeldData>` with the operation name, its `WeldType` and
-`ConnectedParts`. In `export-iom-connection-data` every weld entry is a bare `{"id": N}`, so
-contacts count there but cannot be distinguished; the 3D scene does not name it either.
+entry (and in the scene). A `contact` operation rides in the weld collection — there is no separate one — and
+only the **XML exports** identify it: a `<WeldData>` with the operation name,
+`<WeldType>Contact</WeldType>` and `ConnectedParts`. In JSON connection-data every weld entry is a
+bare `{"id": N}`, so contacts count there but cannot be distinguished; the 3D scene does not name it either.
 Detail: SKILL.md rule 4, `grids.md`.
 
 **The scene DOES mesh welds** — one group per weld. For weld *names* or counts IOM is still the
@@ -43,24 +45,26 @@ results** — `member` · `plate` · `weld` · `boltGrid`. See `raw-results.md`
 **IOM connection-data has NO beam solid and NO member reference line.** A `beam` is only
 its `plates[]` (the cross-section walls, each a midsurface outline) — there is no 3D
 member volume, no section-outline-with-length, no axis line. A wireframe of a member is
-just its wall plates. `beam.cuts[]` (and top-level `cutBeamByBeams[]`) describe a cut as a
-PLANE (`planePoint` + `normalVector` + `direction` + `offset`), not an outline — the walls
-already come back trimmed in their `Geometry.outline`. For a graphic export (e.g. DXF/OBJ
+just its wall plates. In XML, `beams[].cuts` gives a cut as a
+PLANE (`planePoint` + `normalVector`) and top-level `cutBeamByBeams` gives the cut's recipe; in
+JSON both are bare ids. Neither is an outline — the walls already come back trimmed in their `Geometry.outline`. For a graphic export (e.g. DXF/OBJ
 for Rhino) draw: plate outlines (closed polylines), bolt HOLE AXES (segments on the first
-connected item — see grids.md, positions are schematic), weld Start→End segments;
+connected item — see grids.md, positions are schematic), weld lines from connection-data XML
+(`<WeldData><Geometry>`, one `<Line>` per segment; JSON has none, `export-iom` lacks a cut's welds);
 `foldedPlates`, `anchorGrids`, `pinGrids`, `concreteBlocks` are separate collections to
 handle too. IFC is NOT a Rhino-native format; DXF/OBJ built from IOM are.
 
 **Scene format** (for geometric checks): top-level `vertices` is a FLAT array
 `[x,y,z, x,y,z, …]` (point i = `vertices[3i:3i+3]`); each `groups[]` has `faces` (point
-indices) and `text[].value` = the element's NAME. Compute a group's centroid/bbox from
+indices); a member group's `text[].value` is the member's NAME (other groups carry none). Compute a group's centroid/bbox from
 its face-referenced points.
 
 **A group carries more than triangles**, and all of it is transportable — nothing has to be
 derived or invented if you are drawing the scene rather than measuring it:
 
-- `groups[].color` — the application's own RGBA 0-255: member `[150,190,240]`,
-  plate `[50,75,140]`, weld and boltGrid `[255,210,0]`. Use these and the picture matches the
+- `groups[].color` — the application's own RGBA 0-255: member `[150,190,240,255]`,
+  plate `[50,75,140,255]`, weld and boltGrid `[255,210,0,255]`, a negative plate `[80,80,80,20]`,
+  a contact `[0,0,0,255]`, the concrete block `[180,180,180,45]`. Use these and the picture matches the
   desktop instead of a palette someone chose.
 - `groups[].lines[].pairs` — the **edges**, as index pairs into the same `vertices` array
   (`[a,b, a,b, …]`), each entry with its own `color` and `thickness`. Do not derive silhouettes
@@ -71,8 +75,9 @@ derived or invented if you are drawing the scene rather than measuring it:
 **A scene id is NOT an operation id.** The two numbering spaces are unrelated: e.g. two
 stiffening plates can be scene `id 7` and `8` while their operations are `1` and `3`. To turn a
 picked body into something you can act on, bridge through IOM: `plates[].id` is the scene id and
-`plates[].name` is the operation name (the `name` you sent, or the generated default such as `StiffeningPlate1`); `beams[]` likewise for members. **Welds and bolt
-grids have no IOM name**, so those can only be referred to by id.
+`plates[].name` is the operation name (the `name` you sent, or the generated default such as `StiffeningPlate1`; an operation that makes several plates
+suffixes them with `a`, `b`, …); `beams[]` likewise for members. **Bolt grids have no IOM
+name**, so those can only be referred to by id; a weld's name is `<WeldData><Name>` in the XML exports.
 
 **IOM plate geometry** (for checking a plate's real placement / mid-surface, e.g. is it
 where you meant, do neighbours share edges): each IOM `plates[]` carries `geometry.outline`
@@ -148,7 +153,7 @@ The single most common failure. Ordered by likelihood:
   `materialId` on a plate is 422 too. Use only ids from a live GET/POST (SKILL.md rule 8;
   `operations.md`).
 - **Cut/weld tool doesn't geometrically intersect its target** → no cut face, no weld.
-  Confirm: the cut's `welds` don't appear in IOM. Fix the tool's placement/orientation
+  Confirm: the cut's welds are missing from connection-data XML (`export-iom` never lists a cut's welds). Fix the tool's placement/orientation
   so it actually crosses the target. See "floating element" below and `cuts.md`.
 - **Grid on the wrong wall** → bolts and success, on the wrong part: a member `plateSubIndex`
   one past the parallel-candidate list binds the last candidate silently, and an in-range index
@@ -198,15 +203,16 @@ answer by bisection, and welds are the first group to bisect.
 ### HTTP error (not 200)
 - **401** → the `ClientId` header is missing, misspelled, not a GUID, or an id the service did
   not issue. SKILL.md rule 1.
-- **404** → project closed (by any client — `io-shapes.md` § GET
-  /api/5/projects/{projectId}/close), or it belongs to another client session; or `PUT` with an
-  unknown operation id. Re-open / use your own session.
+- **404** → project closed by this client, or it belongs to another client session (a close
+  from another client is 404 too and leaves it open — `io-shapes.md` § GET
+  /api/5/projects/{projectId}/close); or an unknown id
+  (an operation, member, load effect, connection or cross-section). Re-open / use your own session.
 - **422** → validation (bad cross-section name — note the SPACE in `"S 355"`; box /
   parametric sections may not exist in the mprl library at all; unknown mprlName).
   `members.md`.
 - **400 with an `errors` map** → model binding (bad enum / malformed nested field).
-  IGNORE the misleading top-level `"request": ["The request field is required."]`
-  entry — the real cause is the OTHER key. `schemas.md` § Errors / `operations.md`.
+  IGNORE the extra top-level entry named after the body parameter (`request` on typed
+  operations; `newMemberData`, `crossSection`, `connectionIds` elsewhere) — the real cause is the OTHER key. `schemas.md` § Errors / `operations.md`.
 - **409 on a typed GET `…/operations/{kind}/{id}`, PUT or POST** → that id exists but is a
   DIFFERENT kind; the `detail` names both types and nothing was written. Fix the route, or drop
   the `id` from a POST — retrying cannot help. An id that exists in no kind is 404 on GET and
@@ -215,11 +221,11 @@ answer by bisection, and welds are the first group to bisect.
   `operations.md`.
 - **422 "OffsetX is only supported when Method is ByIntersection. For other methods move the
   plane via Origin."** on a work-plane → `offsetX` is accepted only with
-  `method: "byIntersection"`. On every other method (`byAngles`, `byNormalVector`, …) send
+  `method: "byIntersection"`. On `byAngles` and `byNormalVector` send
   `offsetX: 0.0` and position the plane through `origin`. `cuts.md`.
 - **422 "Weld: positioning … gives the operation no plate to weld to"** on a
   stiffening-plate → the plate's integrated `weld` block only works with `member` and
-  `plateOnPlate` positioning (and never on `plateType:"negative"`). Drop the `weld` and
+  `plateOnPlate` positioning (a `plateType:"negative"` plate is refused too: *"Weld: a negative volume is not welded…"*). Drop the `weld` and
   attach the plate with a separate weld operation, or re-position it. `plates.md`.
 - **422 naming the grid kind** on a grid sent with `definedBy: "coordinateSystem"` → that mode
   is the CAD/IOM import shape and cannot author a new grid; the message names which of the four

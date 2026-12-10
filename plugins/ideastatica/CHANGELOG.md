@@ -11,6 +11,8 @@ what each part of the version means here.
   results of the last calculation, for the whole connection or for one load effect, in the
   checked or the raw form, and tells a connection that was never calculated from one that
   passed. For fatigue, one calculation now gives the result of every load effect.
+- `connection-api`: a weld's `size` is its throat thickness under every design code; under the
+  codes that give fillet welds by their leg, the desktop shows the leg as `size` × √2.
 - `connection-api`: welds. The service refuses a weld with an edge index or a size it cannot
   build and names the field, and warns about a weld that duplicates another or builds nothing.
   The skill tells the agent what each answer means. A weld read from the IOM export now carries

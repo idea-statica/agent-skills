@@ -332,7 +332,12 @@ IOM `welds[]` stays one entry per weld either way; count there.
   read back as `FilletRear` — not a value you chose.
 - `filletFront`/`filletRear` — single-sided fillet (side taken along the welded edge
   direction, GUI right/left); `doubleFillet` — both sides. Fillets are laid from the
-  side of the plate; **GUI fillet size maps 1:1 to wire `size`** (10 mm → 0.01).
+  side of the plate. **Wire `size` is the throat thickness *a* under every design code.** Under
+  the codes that state fillets by their throat (ecen, chn, india, hkg) the GUI shows it 1:1
+  (10 mm → 0.01). Under the codes that state fillets by their leg (american, canada,
+  australia, rus, unless the project's settings say otherwise) the GUI shows the leg,
+  `size` × √2, so a 6 mm leg is `size` 0.00424. `rawresults` welds carry both: `thickness`
+  (the throat) and `legSize`.
 - **`size: 0` on a fillet or `pjp`: refused on a `weld` operation, auto-designed in an
   integrated block.** The `weld` operation answers 422 *"Weld.Size must be greater than zero for
   weld type filletFront; got 0."* (stitched welds too). A plate's, cut's or added member's weld

@@ -53,7 +53,9 @@ MPa / percentages for display), **raw results are unscaled**:
   element — treat as not-applicable; `checkStatus` still gives pass/fail. A weld that is not
   rated by a stress utilisation — a **`cjp` weld**, or any `edgeToEdge` weld — has `maxUnityCheck`
   and `betaW` `"NaN"` with `checkStatus: true` (its `/results` row: `io-shapes.md` §
-  CheckResWeld, `isFullStrength`). Guard every numeric
+  CheckResWeld, `isFullStrength`). A `stiffnesess` entry whose stiffness the analysis could not
+  determine has `ryz`, `kyz`, `kyzLimitRigid` and `kyzLimitPinned` `"NaN"` and an empty
+  `kyzClassification` — report it as not determined, never as 0 or rigid. Guard every numeric
   field with a type check — a falsy default (`x or 0` in Python) keeps the string.
 - Very large/small values are plain JSON numbers in scientific notation. `NaN`/`Infinity`
   come through as the **strings** `"NaN"` etc.

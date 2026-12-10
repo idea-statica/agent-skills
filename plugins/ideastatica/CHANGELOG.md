@@ -4,7 +4,7 @@ All notable changes to the `ideastatica` plugin. Versions follow
 [Semantic Versioning](https://semver.org/); see `MAINTAINING.md` at the repository root for
 what each part of the version means here.
 
-## 1.2.0 - 2026-12-04
+## 1.2.0 - 2026-12-10
 
 - `connection-api` covers the Connection REST API service 26.1.2 (`/api/5`).
 - `connection-api`: reading results again without recalculating. The agent reads the stored
@@ -36,8 +36,8 @@ what each part of the version means here.
   or horizontal-tying analysis stores; a template applied after another, or whose keys collide,
   renames every parameter it brings; a member PUT without `isContinuous` makes the member an ended
   one; a weld of size 0 takes its size from the plates, unrounded; polar grids are authored by
-  angle; and the field tables say which values to send where the service accepts more than the
-  desktop offers.
+  angle; a stiffness the analysis could not determine is reported as not determined; and the
+  field tables say which values to send where the service accepts more than the desktop offers.
 
 ## 1.1.1 - 2026-11-27
 

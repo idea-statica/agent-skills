@@ -64,7 +64,7 @@ CRUD** (13 kinds).
 
 ## Service version
 
-> This skill applies to **service 26.1.2.3799** (as `GET /api/5/clients/idea-service-version`
+> This skill applies to **service 26.1.2.3948** (as `GET /api/5/clients/idea-service-version`
 > reports it).
 >
 > **This skill documents `/api/5`, the current version.** v4 is deprecated but still served; it

@@ -184,7 +184,7 @@ pin-grid". Use the `contact` operation for an edge bearing on a plate, as in the
   `secondPlateEdgeIndex` a single integer — **sending an array for the second → HTTP 400**.
 - **The `weld` operation validates its edge indexes** — POST and PUT alike, 422 and nothing
   stored:
-  - `firstPlateEdgeIndex` omitted or empty → *"FirstPlateEdgeIndex must list at least one edge
+  - `firstPlateEdgeIndex` omitted or empty (a bare `{memberId}` first operand needs none) → *"FirstPlateEdgeIndex must list at least one edge
     of FirstMemberOrPlate. Edge indexes are 1-based."*
   - an index below 1 → 422 (*"FirstPlateEdgeIndex [0, 1] is invalid: edge indexes are 1-based.
     [0] alone welds all edges and applies only to a plate (PlateId or OperationId) welded to a

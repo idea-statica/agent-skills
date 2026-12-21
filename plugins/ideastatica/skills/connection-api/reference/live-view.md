@@ -9,7 +9,7 @@ the user closed.
 
 - **A viewer of the saved file, not of the service project.** The desktop application cannot
   patch an open model. Each update copies the `.ideaCon` you saved to a preview copy in
-  `%LOCALAPPDATA%\IDEA StatiCa agent skills\live-view\` and reopens that copy: 5 to 16 s. The
+  `%LOCALAPPDATA%\IDEA StatiCa agent skills\live-view\` and reopens that copy, which takes several seconds, longer for a large model. The
   window shows the last update, not every request.
 - **Saving in the window writes to the preview copy**, never to your file or the user's
   project. Before an update would replace edits made in the window, saved or not, the helper
@@ -136,7 +136,7 @@ python "<skill folder>/scripts/live_view.py" show "C:\path\to\model.ideaCon"
 ```
 
 - `start` waits up to 100 s, inside the 120 s that agent shells usually allow a command. A cold
-  start takes 10 to 60 s, so tell the user once that Connection is starting. If it reports that
+  start can take up to a minute, so tell the user once that Connection is starting. If it reports that
   the window is still starting, run `start` again: it takes over that window instead of opening a
   second one. `start` places the windows for `side-by-side`, but not on a monitor narrower than
   1600 px at its display scaling; tell the user when it says so, and also when it falls back to
@@ -177,14 +177,11 @@ Deleting the folder while no live view window is open brings the question back.
 
 ## How it works
 
-`IdeaConnection.exe -cmd:automation-<id> -grpcPort:<port> user-mode 0` starts the application
-as a gRPC server on `localhost:<port>`; it signals the named event `IdeaStatiCaEvent<id>` when
-ready. The helper calls the application's automation methods (`OpenProjectAsync`,
-`GetIsEdited`, `SaveCurrentItemAsync`, `Shutdown`) by reflection over `/GrpcService/ConnectAsync`, the channel that
-IDEA StatiCa Checkbot uses; the contract is `IdeaStatiCa.Plugin` in
-[ideastatica-public](https://github.com/idea-statica/ideastatica-public). It is not a documented
-API of its own: if a later version changes it, the live view stops working while the REST API
-work goes on. `OpenProjectAsync` returns before the open finishes; the helper waits for the
-application's log line `... runs in command mode` in `%TEMP%\IdeaStatica\Logs\IdeaConnection*.log`.
+The helper starts IDEA StatiCa Connection in an automation mode and drives it over the gRPC
+channel of the public `IdeaStatiCa.Plugin` in
+[ideastatica-public](https://github.com/idea-statica/ideastatica-public). The calls it makes are
+not a documented API: if a later version changes them, the live view stops working while the
+REST API work goes on. It waits for the application's own log in `%TEMP%\IdeaStatica\Logs` to
+confirm that an open finished.
 `start --auto` remembers which agent process started the window, so a window the user closed is
 not reopened in the same agent session, also after /clear or context compaction.

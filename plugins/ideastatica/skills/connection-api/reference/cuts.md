@@ -30,10 +30,12 @@ a cutting tool → `members.md` · which fields apply per `cutBy.kind` → `fiel
 
 - `surface` — trims the member exactly to the tool's REAL surface (mm-exact to the
   facing flange; CHS-CHS produces the saddle). The workhorse.
-- `boundingBox` — flat cut at the tool's bounding envelope. `cuttingPlane` works here
-  (and ONLY here): `closer` cuts at the tool's near face, `farther` at its far face.
-  Send `cuttingPlane` with `boundingBox` only; `surface` does not read it (the GUI does not
-  offer it there either).
+- `boundingBox` — flat cut at the tool's bounding envelope; also what an omitted
+  `cuttingMethod` gives. `cuttingPlane` works here (and ONLY here), with a member-like tool
+  (`member`, `stiffeningMember`, `negativeVolumeMember`): `farther` cuts at the tool's bounding
+  face on the node side, `closer` at the tool's first face on the kept side (away from the
+  node). Send `cuttingPlane` only with `boundingBox` and a member-like tool, as the desktop
+  does; `surface` and a plate tool do not read it.
 - `surfaceAllAround` — dissects the member at EVERY intersection with the tool's
   plates: pieces inside solid walls removed, pieces in interior voids SURVIVE as
   separate parts. The ONLY method that cuts a continuous/through member when another member is
@@ -113,7 +115,8 @@ a cutting tool → `members.md` · which fields apply per `cutBy.kind` → `fiel
 
 ## `direction` — `parallel` vs `perpendicular`
 
-Matters only when the tool/plane is NOT normal to the member (e.g. a 45° work-plane):
+Matters only when the tool/plane is NOT normal to the member (e.g. a 45° work-plane), and only
+with `boundingBox` or a work plane; `surface`, `surfaceAllAround` and `mitreCut` do not read it.
 `parallel` cuts ALONG the plane (slanted end face), `perpendicular` cuts
 normal to the member's axis at the first intersection. Normal plane → identical.
 
@@ -134,7 +137,10 @@ normal to the member's axis at the first intersection. Normal plane → identica
 
 When `true`, the cut member is first EXTENDED to reach the cutting object before it is
 trimmed (so a member that stops short of the tool is stretched to it, then cut). `false`
-(default) cuts only where the member already reaches the tool. The field lives on the `cut`
+(default) cuts only where the member already reaches the tool. **Send `true` only with
+`boundingBox` or a work-plane cut of a `member` target** — the only cuts that read it, and the
+only ones where the desktop offers it; `surface`, `surfaceAllAround`, `mitreCut` and
+stiffening-member targets do not read it. The field lives on the `cut`
 operation body. Judge the result by cut faces/parts, not bbox (the extend changes length by
 design).
 
@@ -160,12 +166,11 @@ exactly the misreading to avoid.
 
 - WORKING: `member`, `workPlane` (trims exactly at the plane — provided the plane actually
   intersects the member; see the work-plane section),
-  `negativeVolumeMember` (true boolean subtraction — removes the segment inside the
-  volume, keeps BOTH outer stubs), `stiffeningMember` — which keeps the side away from the
-  joint, where member forces are applied, and differs from the other tools in two ways:
-  `cuttingPlane:"closer"` acts at the tool's FARTHER face (inverted/ignored for this
-  tool kind), and the prolongation does not follow this cut (unlike every other
-  cut).
+  `negativeVolumeMember` — **send `cuttingMethod: "surface"`**, the method the desktop uses
+  for a negative-volume tool: a true boolean subtraction that removes the segment inside the
+  volume and keeps BOTH outer stubs (left out, the method is `boundingBox`, which trims at the
+  tool's face instead) — and `stiffeningMember`, which like every tool keeps the side away
+  from the joint, where member forces are applied (faces: § `cuttingMethod`).
 - Plate-family `cutBy` kinds need **`plateSubIndex`**; omitting it or sending `0` is refused
   with HTTP 422 naming the field. **The base differs by kind:**
   - `plateOfOperation`: 1-based — send `1` for the operation's first sub-plate.
@@ -180,10 +185,12 @@ exactly the misreading to avoid.
   required member is not specified correctly.") and **the cut is stored all the same**, so
   check `addedWithoutIssues` as well as the status, and correct it with a PUT on its `id` — a
   corrected POST without that `id` adds a second cut.
-- Cut by a PLATE **dissects, it does not trim**: removes the slice inside the plate's
-  thickness, keeps both outer pieces. For a trim, use a work-plane.
-- `cutBy:{kind:"plate", plateId}` resolves an internal plate id and cuts when the id
-  exists. An id that does not resolve returns HTTP 200 with `addedWithoutIssues:false`
+- Cut by a PLATE with `surface` or `surfaceAllAround` **dissects**: removes the slice inside
+  the plate's thickness, keeps both outer pieces. With `boundingBox` — also what an omitted
+  `cuttingMethod` gives — it trims at the plate face and keeps the part away from the node.
+- `cutBy:{kind:"plate", plateId}` takes the part identifier `operationId + 65536 · subIndex`,
+  not the IOM plate id; it reads back as `plateOfOperation`, so send that kind instead. It cuts
+  when the id exists. An id that does not resolve returns HTTP 200 with `addedWithoutIssues:false`
   and an error issue ("Some required member is not specified correctly."), and the cut is
   stored all the same — read the issues, not just the status, and fix it with a PUT on its `id`.
 - `cutBy:{kind:"stubMember"}` needs the `operationId` of an existing stub operation.
@@ -195,8 +202,8 @@ exactly the misreading to avoid.
 ## `member.remainingPart` (`begin`|`end`)
 
 Acts only for `stiffeningMember` targets (an added member; `negativeVolumeMember` and
-`stubMember` targets ignore it) cut by a PLANE — a work plane, or the mitre plane of a
-`mitreCut`: on `{kind:"stiffeningMember",
+`stubMember` targets ignore it), with any tool — a plate, a member-like tool, a work plane or the
+mitre plane of a `mitreCut`: on `{kind:"stiffeningMember",
 operationId}` it selects which half survives (e.g. a stiffener spanning ±0.3 cut by a plane at
 x=+0.1: `begin` keeps [0.1..0.3], `end` keeps [−0.3..0.1]). **Read the value as the end
 that is CUT OFF**: `begin` cuts off the member's `length1` end and keeps the `length2` side, `end`
@@ -210,13 +217,13 @@ survivor back. `mitreCut` also reads `cutBy.remainingPart`, with the same labels
 it has NO effect: the survivor is always the part **AWAY from the node** — that is the end
 where forces and boundary conditions are applied, and it is also the end the model prolongs
 for FEM-discontinuity clearance (members.md), so keeping the node side would contradict both.
-- **`remainingPart` does not keep one side for a PLATE tool.** Cutting an added member by
-  a plate dissects it: the slice inside the plate's thickness is removed and the remaining
-  pieces survive as their own parts. Cut a two-sided added member (length1 AND length2) at
-  both ends by plates and you get three parts; `begin` and `end` still give different
-  results, so read the survivor back. **To keep one side, cut by a work plane**, where
-  `remainingPart` does choose the survivor. The begin/end labels track the ADDED member's own axis
-  (`begin` cuts off the `length1` end); confirm the survivor by its end faces in the scene.
+- **With a PLATE tool `remainingPart` picks the survivor as it does for a plane**, with
+  `boundingBox` and `surface` alike: `begin` cuts off the `length1` end. The begin/end labels
+  track the ADDED member's own axis; confirm the survivor by its end faces in the scene.
+- **With `surfaceAllAround` on a `stiffeningMember` or negative-volume target, send
+  `remainingPart: "end"`**, the value the desktop writes there (the REST default is `begin`).
+- **Cut a `stiffeningMember` target by a work plane with `cuttingMethod: "surface"`**, the
+  method the desktop uses for it.
 
 ## work-plane
 
@@ -295,8 +302,8 @@ POST .../operations/plate-cut
 - cutBy a workPlane that SPLITS the plate → `remainingPart` picks the surviving side
   (e.g. a horizontal plane at z=0.1 through a 0.4 plate + `"lowerSide"` → the survivor
   spans z ≤ 0.1).
-- `weld` on the plate-cut is accepted. GUI-authored plate cuts ARE readable via the typed
-  plate-cut GET.
+- Send a `weld` on the plate-cut only when the tool is a member or a non-negative plate, as
+  the desktop does. GUI-authored plate cuts ARE readable via the typed plate-cut GET.
 - **`cuttingMethod` on a plate-cut: use `surface` or `boundingBox`** — the two the plate-cut
   dialog itself offers:
   - `surface` — trims the plate tight against the tool's face. **Needs a real intersection**:
@@ -318,8 +325,9 @@ POST .../operations/plate-cut
 are **cutting-tool definitions, not solids** — no body, no analysis effect. The
 presentation scene draws them unconditionally (looks like a persistent solid; the GUI
 draws them only while selected) — not a subtraction bug. To remove material: follow
-with `cut` + `cutBy:{kind:"negativeVolumeMember"}` (member tool) or
-`cutBy:{kind:"plateOfOperation", plateSubIndex:1}` (plate tool; dissects).
+with `cut` + `cuttingMethod:"surface"` + `cutBy:{kind:"negativeVolumeMember"}` (member tool)
+or `cutBy:{kind:"plateOfOperation", plateSubIndex:1}` (plate tool; dissects). Left out, the
+method is `boundingBox`, which trims at the tool's face instead of subtracting the volume.
 
 **IOM note — judge a cut by the exported solids (cut faces, part counts), not by the cut
 records.** In the XML export a cut by a member or a plate (a negative plate included) is a

@@ -70,7 +70,13 @@ rule 3). Verify materialization.
   'StiffeningPlateOperation', not 'WeldOperation'."*), and nothing is written.
 - **A POST that carries an `id` already in use replaces that operation** when it is of the same
   kind (200, same id) and is 409 when it is of another kind. An
-  unused `id` creates the operation under that id. Leave `id` out to append a new operation.
+  unused `id` creates the operation under that id. Leave `id` out to append a new operation: it
+  takes the highest remaining id + 1 (deleting the highest id frees it for reuse; a gap is not
+  filled).
+- **Delete one operation with `DELETE .../operations/{operationId}`** (204), from the top down;
+  switch a bolt, anchor or pin grid off with `active: false` instead. What refuses a delete and
+  what goes with it: `io-shapes.md` § DELETE
+  /api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId}.
 - **`active` omitted means active.** Send `false` explicitly to add a dormant operation.
 
 ## Wire gotchas
@@ -91,7 +97,9 @@ rule 3). Verify materialization.
 - `PUT` with unknown id → clean 404 "Operation N not found in connection C."
 - Typed operations survive `/download` → re-open (`isImported` stays false).
 - Grids wire quirk: the bolt- and anchor-grid POST wrapper says `isImported: true` (typed GET
-  then says false); the contact-grid wrapper says false.
+  then says false), and so does `GET .../operations` for bolt, anchor and pin grids, which is why
+  a DELETE refuses them (§ Rules that hold for every typed operation); the contact-grid wrapper
+  says false.
   The typed GET DOES echo `geometry.userPositions` (each position gaining a `gridIndex`)
   and the catalog id `boltAssemblyId` / `anchorAssemblyId`, so a plate-defined grid — with
   explicit positions or with layers — can be read back and re-POSTed. On a plate-defined grid `coordinateSystem` reads back `null`; a
@@ -109,7 +117,8 @@ rule 3). Verify materialization.
 - Simple desktop-authored ops of a typed kind (plate cuts, grids, welds, plates) ARE
   readable via typed GETs; desktop-authored composites — a base-plate or end-plate
   assembly — are not (generic list only, read-only, no decompose path —
-  `templates/explode` only strips parameters).
+  `templates/explode` only strips parameters); delete one with
+  `DELETE .../operations/{operationId}` once nothing needs it.
 
 ## Two non-CRUD Operation-tag endpoints
 
@@ -300,10 +309,16 @@ put(".../operations/cut", cut)             # the body's `id` picks the target
 - `"Input data of generally located plate are not valid."` — a `member`-positioned plate whose
   `plateOnMemberIndex` is missing, 0 or past the member's plates (`plates.md`).
 - `"Some required member is not specified correctly."` — a reference the engine cannot
-  resolve: a forward reference to a later (existing) operation — fix the order
-  (`DELETE .../operations` — it also drops the templates and parameters — then re-POST in
-  sequence) — a raw `plateId` that resolves to nothing, or a `plateSubIndex` past the plate's
-  last sub-plate. A referenced `operationId` or `memberId` that does not exist in the
+  resolve:
+  - a forward reference to a later (existing) operation — fix the order: `DELETE
+    .../operations/{operationId}` the operation that refers forward (top down, with any operation
+    that refers to it), then POST it again without `id`; it takes the highest remaining id + 1 and
+    so lands after the operation it refers to. This works for a chain without bolt, anchor or pin
+    grids, which cannot be deleted (§ Rules that hold for every typed operation);
+  - a raw `plateId` that resolves to nothing;
+  - a `plateSubIndex` past the plate's last sub-plate.
+
+  A referenced `operationId` or `memberId` that does not exist in the
   connection never reaches the engine: it is **422** *"Operation N does not exist in
   connection C. Existing operations: …"* / *"Member N does not exist in connection C. Existing
   members: …"*, and the operation is not stored.

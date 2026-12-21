@@ -59,14 +59,17 @@ side). `height` grows into **+yAxis**, `height2` into −yAxis.
   two edges on top of each other, giving a zero-area outline: the operation is refused
   with `addedWithoutIssues: false` and *"Geometry of plate <name> is not valid - plate area is
   zero."*. Use e.g. `width: 0.2, width2: -0.19`.
-- **A rectangular plate needs BOTH `width` and `height` non-zero.** Leave either out (or
-  send zero) and the operation is refused the same way — *"Geometry of plate <name> is not valid
-  - plate area is zero."* — so read `addedWithoutIssues` rather than assuming a default
-  fills in.
+- **A rectangular plate needs a non-zero extent in both directions** — from `width` + `width2`
+  and from `height` + `height2`. With both values of a pair zero or left out it is refused the
+  same way — *"Geometry of plate <name> is not valid - plate area is zero."* — so read
+  `addedWithoutIssues` rather than assuming a default fills in. One value of a pair may be zero:
+  `width: 0, width2: 0.2` gives a footprint into +xAxis only.
 - width2/height2 don't apply to circle/polygon; radius ignored for rectangular. No taper
   is produced.
-- **Send a positive `thickness` in metres** — 0 or a negative value is accepted with
-  `addedWithoutIssues: true`.
+- **Send a positive `thickness` in metres.** In `member` and `plateOnPlate` positioning,
+  `thickness: 0` gives the plate the host plate's thickness, as in the app; in the other modes 0
+  or a negative value is accepted with `addedWithoutIssues: true` and builds a plate of that
+  thickness.
 
 ## The integrated `weld` block works with only TWO positionings
 
@@ -108,7 +111,8 @@ trip this validation.
 x = in-plane spin about the normal, y/z = out-of-plane tilts). Default plate normal =
 the member axis (a transverse plate, below); corner at the member's local origin.
 
-**`onMemberId` is the only field you must send.** `inputMethod`, `normalVector`, `offset`
+**`onMemberId` (or `onMemberOperationId` when the host is a member an operation creates) is the
+only field you must send.** `inputMethod`, `normalVector`, `offset`
 and `rotation` are all optional: omit them and you get a plate TRANSVERSE to the member
 axis (normal ∥ the member axis) at the member origin, with `addedWithoutIssues: true`.
 That transverse orientation is the default — with the default `inputMethod: "byAngles"`,
@@ -145,7 +149,9 @@ above gives a horizontal plate 0.2 m below the node.
 
 `coordinateSystem: {origin, xAxis, yAxis, zAxis}`. **`offset`/`rotation` are DEAD in
 this mode** (consumed in memberLcs, nulled here) — move/orient via origin + axes only.
-Predictable but brittle if the joint changes.
+Predictable but brittle if the joint changes. The app cannot author this mode — it exists on
+imported plates and the app shows it read-only — so for a plate the app can also edit, send
+`memberLcs`, or `joint` with `offset`/`rotation`.
 
 A weld-less `coordinateSystem` plate comes back `addedWithoutIssues: true` with no issues,
 exactly like `memberLcs`, `joint` and `concreteBlock` — judge the outcome by the flag as
@@ -261,13 +267,13 @@ a `widener` attaches to an edge (`plateEdgeIndex`).
 - **`plateEdgeIndex` is consumed ONLY by `function:"widener"`** (the GUI shows the
   "Edge index" field only for Type=Widener); rib/doubler ignore it. It selects
   WHICH edge of the host plate the widener extends: **0-based on the wire, 1-based
-  in the GUI** (GUI "2" ↔ wire `plateEdgeIndex: 1`); out-of-range clamps silently
-  to the last valid edge.
+  in the GUI** (GUI "2" ↔ wire `plateEdgeIndex: 1`); an index past the last edge clamps to
+  the last edge and a negative one to edge 0, both without an error.
 - **Edge numbering: reliable = region-segment order ONLY on a plain rectangular
   host** (0-based; `export-iom-connection-data` `plates[].region` path segments;
   GUI shows the numbering 1-based — the editor can display edge numbers on the
   plate). On polygon or edited hosts the index order is not the outline order, and
-  several indexes can map to one edge; out-of-range clamps silently. **For anything
+  several indexes can map to one edge; an out-of-range index clamps as above. **For anything
   non-rectangular, decode empirically: post an index, verify the actual edge via
   IOM/scene, iterate.** A widener is anchored at the **start point** of the chosen edge,
   in the host plate's frame (`width`/`width2` along host x, `height`/`height2` along host
@@ -299,7 +305,9 @@ a `widener` attaches to an edge (`plateEdgeIndex`).
 Places the plate at the global joint origin in the global XY plane, corner-anchored.
 `positionX`, `positionY` and `rotationAngle` are ignored in this mode. `offset` and
 `rotation` are read: the origin lands on exactly the vector you send in `offset`, and
-`rotation` turns the frame (the same Point3D angle triple as in `memberLcs`).
+`rotation` turns the frame about the global axes, z then y then x: `rotation.z` spins the plate
+in its XY plane, `rotation.x` / `rotation.y` tilt it. This is not the `memberLcs` pairing, where
+x is the in-plane spin.
 
 ## `shape:"polygon"` — `polygonData`
 
@@ -336,8 +344,9 @@ member's local z and its y along local y. Negative coordinates are fine.
   one corner or several per edit.
 - **The typed GET returns the plate's `materialId`**, so a GET → PUT keeps its steel; a body
   you build without it gets the project's first steel (`operations.md`), and so does one sent
-  with `materialId: 0` — it is stored as that steel's id and reads back as it. To give a plate a
-  grade, send that grade's id.
+  with `materialId: 0` — it is stored as that steel's id and reads back as it — except a PUT of a
+  plate whose GET shows `materialId: 0` (its grade was never set in the app), which keeps that
+  default grade. To give a plate a grade, send that grade's id.
 
 > **To see a hole, read `plates[].geometry.openings` — not `region`.**
 > `region` is the OUTER boundary only: a 300×300 plate with a Ø60 hole through it reads back
@@ -369,9 +378,11 @@ member's local z and its y along local y. Negative coordinates are fine.
 
 ## negative-plate / `plateType:"negative"`
 
-The same positionings and shapes as stiffening-plate, with three differences: it has no
-`weld` and no `plateType` field, and the API does not check its function × location pairs
-(send the pairs a stiffening plate allows — `field-matrix.md`). It is a CUTTING TOOL, not a
-solid (see cuts.md — needs a follow-up `cut` with `plateOfOperation` + plateSubIndex 1;
-dissects, keeps both sides). `plateType:"negative"` on a stiffening-plate behaves the
-same.
+The same positionings and shapes as stiffening-plate, with four differences: it has no
+`weld` and no `plateType` field, the API does not check its function × location pairs
+(send the pairs a stiffening plate allows — `field-matrix.md`), and its `materialId` is neither
+defaulted nor echoed back (the app hides a negative plate's material). It is a CUTTING TOOL, not
+a solid (see cuts.md — needs a follow-up `cut` with `plateOfOperation` + plateSubIndex 1 and
+`cuttingMethod: "surface"`, which dissects and keeps both sides). **Make a negative plate with
+`negative-plate`**, which is what the app creates; `plateType:"negative"` on a stiffening-plate
+builds the same cutting plate, but the app never produces one that way.

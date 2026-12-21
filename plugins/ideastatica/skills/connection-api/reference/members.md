@@ -9,7 +9,7 @@ answer about the other: check which object your heading belongs to before you us
 **Answers:** added-member positioning in the `onMember` and `onPlate` modes ·
 `length1`/`length2` · `mountType`/`mountLocation` · the added-member angle triple and `lcs` ·
 `ConMember` angles, `directionVector`, `align` · eccentricities · `mirrorY`/`mirrorZ` ·
-`connectedBy`/`isContinuous` · why member length is not yours to read · bearing /
+`connectedBy`/`isContinuous` · why member length is not yours to read · bearing / `active` /
 cross-section / stiffness fields.
 
 `positioningType: "joint"` is the third mode and the default when `positioning` is omitted: the
@@ -245,7 +245,7 @@ Easy to get backwards: mirrorY does NOT flip y.
 - `"begin"` (default): body extends from the node into +axisX (x_local ∈ [0, L]).
 - `"end"`: body on the opposite side, far end at the node (x_local ∈ [−L, 0]).
 - `isContinuous: true`: passes through, centered (x_local ∈ [−L, +L]). This is how you
-  get a through/bearing member. To cut a continuous member by another member use
+  get a through/bearing member (not on `stiffness` / `horizontalTying`: § Member-level fields). To cut a continuous member by another member use
   `cuttingMethod:"surfaceAllAround"`: it cuts at offset 0 as well as at a non-zero offset. The
   other methods are refused on a continuous member: `boundingBox` and `mitreCut` come back with
   the issue *"The continuous member cannot be cut."*, and `surface` is stored with the issue
@@ -263,7 +263,7 @@ Easy to get backwards: mirrorY does NOT flip y.
 ## Member length is NOT yours to read — the model prolongs it automatically
 
 **A member is prolonged beyond the FARTHEST point of the operations that MODIFY it, whatever
-their order** (on an IPE300, 0.382 m past the far edge of an opening), so its free end sits far
+their order** (how far depends on the section and the operations; read it from the model), so its free end sits far
 enough from the FEM discontinuities the operations introduce. This is a modelling rule of the
 application, not a property of any one operation or field.
 
@@ -284,19 +284,37 @@ application, not a property of any one operation or field.
 - And do not read the WHOLE-model extent when you mean one member: in a two-member model the
   maximum moves for reasons unrelated to the member you are studying.
 
-## Member-level fields — bearing, cross-section, stiffness
+## Member-level fields — bearing, active, cross-section, stiffness
 
-- `crossSectionId` names an existing cross-section of the project. Omitted on a POST, the
-  project's first one is used; an unknown id on a POST is refused with 422. **On a PUT, take
-  the id from `GET .../materials/cross-sections`** — the PUT stores it unchecked, and an id the
-  project does not hold reads back as sent and makes `calculate` fail with *"Cannot execute the
-  operation."* A valid id changes the member's section, and its IOM `mprlName` follows — unless
-  a parameter drives the section (`parameters.md`).
-- `isBearing` is read-only: the first member of a connection gets it. To move it,
-  `PUT .../members/{memberId}/set-bearing-member`. On a `stiffness` or `horizontalTying`
-  connection the bearing member is the member being analysed (the desktop labels it
-  "Analysed member"): set it to the member whose stiffness or tie force you want.
-- `active` is read-only on the members endpoint.
+- `crossSectionId` names an existing cross-section of the project, from
+  `GET .../materials/cross-sections`. Omitted on a POST, the project's first one is used. An id
+  the project does not hold is refused with 422 on POST and PUT (*"Cross-section with id '999'
+  does not exist in the project. Add a cross-section first."*; the POST adds *"… or omit
+  CrossSectionId to use the project default."*), and a refused PUT writes nothing,
+  the name included. A valid id changes the member's section, and its IOM `mprlName` follows —
+  unless a parameter drives the section (`parameters.md`).
+- `isBearing` picks the bearing member. A connection has exactly one — none only after its
+  bearing member was deleted (`SKILL.md` § Frequently-needed shapes) — and the first member added
+  gets it. `isBearing: true` on a POST or PUT makes that member bearing and clears the flag on the
+  others, as `PUT .../members/{memberId}/set-bearing-member` does. A PUT that sends
+  `isBearing: false` for the bearing member, or leaves the field out, is 422 (*"…A connection
+  always has one bearing member, so isBearing cannot be false for it…"*), so send `isBearing` from
+  the GET on every PUT, as with `isContinuous`. To move the flag, set it true on the new member.
+- On a `stiffness` or `horizontalTying` connection the bearing member is the member being
+  analysed (the desktop labels it "Analysed member"): set it to the member whose stiffness or tie
+  force you want. **The analysed member must be ended:** on these two analysis types, making a
+  continuous member bearing is 422 (*"…a continuous member cannot be analysed…"*) on
+  `set-bearing-member` and on POST and PUT members. On such a connection add an ended member
+  first; to change an existing one, send `isContinuous: false` with `isBearing: true` in one PUT,
+  or pick an ended member. Switching a connection to one of these types moves
+  the flag for you (`io-shapes.md` § PUT /api/5/projects/{projectId}/connections/{connectionId}).
+- `active: false` switches a member off: it is left out of the model (the IOM export does not
+  list it), and its loadings are kept but hidden from every
+  load-effect read until it is switched on again. An omitted `active` is `true`, so a PUT without
+  it switches the member on: send `active` from the GET on every PUT. The bearing member cannot be
+  switched off (422), nor can a switched-off member be made bearing — PUT members can switch it on
+  and make it bearing in one body. A load-effect POST or PUT with a loading on a switched-off
+  member is 422 (`io-shapes.md` § LoadEffect).
 - **`stiffnessAnalysis` is reported only on a stiffness-analysis connection.** The values are
   stored whatever the connection's analysis type — values written under any analysis type are
   kept and appear once the connection is `stiffness` — but until then every response omits the

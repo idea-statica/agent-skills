@@ -11,7 +11,7 @@ Pick the channel by what you're checking — they do NOT all show the same thing
 
 | channel | endpoint | shows | blind to |
 |---|---|---|---|
-| **IOM data** | `GET …/export-iom-connection-data` (JSON by default, XML on `Accept: application/xml`) | plates with their outlines; COUNTS of welds (contacts among them), bolt/anchor grids, concrete blocks | work-planes; **in JSON a weld or contact is a bare `{"id": N}`** — with `Accept: application/xml` every weld comes whole (`<WeldData>`, lines included) |
+| **IOM data** | `GET …/export-iom-connection-data` (JSON on `Accept: application/json`, XML on `Accept: application/xml` or with no `Accept`) | plates with their outlines; COUNTS of welds (contacts among them), bolt/anchor grids, concrete blocks | work-planes; **in JSON a weld or contact is a bare `{"id": N}`** — with `Accept: application/xml` every weld comes whole (`<WeldData>`, lines included) |
 | **IOM full** | `GET …/export-iom` (XML) | the weld fields of connection-data XML: `<WeldData>` with `<Geometry>` lines (`<Start>`/`<End>`, world, m), `<WeldType>`, `<Thickness>`, `<Intermittent>` on a stitch weld, `<ConnectedParts>` | **the welds of an operation that cuts a member** (a `cut`, a desktop end plate) |
 | **scene** | `GET …/presentations/text` (JSON) | solids/holes, blocks, **welds (meshed)**, and an identity on nearly every group | bolts (only holes); only a member group carries a name — plates, welds and bolt grids carry ids |
 | **wrapper** | the POST/PUT response | `issues[]`, `addedWithoutIssues` | everything else — do not trust alone |
@@ -177,9 +177,8 @@ silently no-op.
   `plates.md`, `members.md`.
 
 ### A cut "worked" but produced no weld / left a free part
-- Cut BY A PLATE **dissects** (splits into two pieces), it does not trim — a member cut
-  by a plate keeps both outer stubs; a weld-less `boundingBox` cut can leave a free part
-  → mechanism. Give the cut its `websWeld`/`flangesWeld`, or trim with a work-plane
+- Cut BY A PLATE with `surface` **dissects** (splits into two pieces) — a member cut that way
+  keeps both outer stubs; a weld-less cut can leave a free part → mechanism. Give the cut its `websWeld`/`flangesWeld`, or trim with a work-plane
   instead. `cuts.md`.
 
 ### `calculate` returns 200 but `passed:false`, or Analysis: Singularity / deformation > 1 m
@@ -219,6 +218,12 @@ answer by bisection, and welds are the first group to bisect.
   PUT; a POST creates the operation under it. Read the generic `…/operations` list to learn an
   id's kind.
   `operations.md`.
+- **409 on `DELETE …/operations/{operationId}`** → something still needs the operation (the
+  `detail` names it), or it is imported, as every bolt, anchor or pin grid created over the API
+  is: switch it off with `active: false` instead — `io-shapes.md` § DELETE /api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId}. **409 on
+  `calculate-async`** → a job is already running for the project (`endpoints.md` § CalculationJobs).
+  **409 on a cross-section PUT** → a library PUT on a parametric section or the reverse
+  (`cross-sections.md`).
 - **422 "OffsetX is only supported when Method is ByIntersection. For other methods move the
   plane via Origin."** on a work-plane → `offsetX` is accepted only with
   `method: "byIntersection"`. On `byAngles` and `byNormalVector` send

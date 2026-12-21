@@ -13,7 +13,8 @@ the response headers name the current one (`api-supported-versions` / `api-depre
 > **v5 is current; v4 is deprecated and fully functional.** **Every version from v1 to v5 is
 > served** — `connect-client` and the spec answer 200 on all five — and v1–v4 are deprecated
 > (their swagger titles carry "(deprecated)"). v4 is frozen, so anything newer exists only on
-> v5. Its swagger says: *"still served, but it will be removed in a later release. Use version
+> v5 — except the single-operation `DELETE .../operations/{operationId}`, which is on v4 too
+> (not on v3). Its swagger says: *"still served, but it will be removed in a later release. Use version
 > 5.0."* No date is given.
 >
 > **The whole v4→v5 difference is cross-sections, stored results and one load-effect route.**
@@ -76,7 +77,7 @@ The section names below are the swagger tags, so search by the tag you already h
 | Method | Path | Summary |
 |---|---|---|
 | GET | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | Gets all load effects defined in the specified connection. |
-| DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | **not on v4** (400 *unsupported API version* there) — Deletes every load effect with its internal forces, except the special-purpose ones a desktop capacity-design or horizontal-tying analysis stores; 200 returns the deleted ids (`[]` when none). The next POST takes the highest remaining id + 1. |
+| DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | **not on v4** (400 *unsupported API version* there) — Deletes every load effect with its internal forces, except the dedicated capacity-design and horizontal-tying load effects (they stay listed); 200 returns the deleted ids (`[]` when none). The next POST takes the highest remaining id + 1. |
 | POST | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | Adds a new load effect to the connection. |
 | PUT | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects` | Update load impulses in conLoading. |
 | POST | `/api/5/projects/{projectId}/connections/{connectionId}/load-effects/calculate-load-extremes` | Calculates load extremes for the connection and keeps only the critical load effects active. |
@@ -236,13 +237,14 @@ finished job answers 202 and leaves it `finished`; an unknown job id is 404.
 | PUT | `/api/5/projects/{projectId}/connections/{connectionId}/members` | Updates the member in the connection with the provided data. A change of `connectedBy` / `isContinuous` moves its loadings with it (`io-shapes.md` § LoadEffect). |
 | DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}` | Deletes the specified member from the connection, together with its loadings in every load effect. |
 | GET | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}` | Gets information about the specified member in the connection. |
-| PUT | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}/set-bearing-member` | Set bearing member for memberId. |
+| PUT | `/api/5/projects/{projectId}/connections/{connectionId}/members/{memberId}/set-bearing-member` | Set bearing member for memberId (422 when it cannot be bearing: `members.md` § Member-level fields). |
 
 ## Operation
 
 | Method | Path | Summary |
 |---|---|---|
 | DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/operations` | Delete all operations for the connection — the applied templates and the parameters go too (`io-shapes.md`). |
+| DELETE | `/api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId}` | Deletes one operation, a desktop composite included: 204; 409 when something needs it or it is imported, as every bolt, anchor or pin grid created over the API is (the detail names why); 404 for an unknown id — `io-shapes.md` § DELETE /api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId}. Also on v4. |
 | GET | `/api/5/projects/{projectId}/connections/{connectionId}/operations` | Gets the list of operations for the connection. |
 | GET | `/api/5/projects/{projectId}/connections/{connectionId}/operations/common-properties` | Gets common operation properties. |
 | PUT | `/api/5/projects/{projectId}/connections/{connectionId}/operations/common-properties` | Updates common properties for all operations. |
@@ -261,8 +263,8 @@ Uniform pattern for each `{kind}` ∈ `weld`, `cut`, `plate-cut`, `bolt-grid`, `
 `stiffening-member`, `stiffening-plate`, `work-plane` — **13 kinds, on 2 path templates**
 (`/{kind}` carries GET+POST+PUT, `/{kind}/{operationId}` carries GET). Two extra
 non-CRUD helper paths also live under `/operations/` (`common-properties`, `weld-sizing`), and
-`{operationId}/linkable-properties` belongs to the parameters (`parameters.md`), so the swagger shows
-16 `/operations/*` path stems in total, not 13.
+`{operationId}/linkable-properties` belongs to the parameters (`parameters.md`), and `/{operationId}`
+carries the single-operation DELETE.
 
 | Method | Path | Summary |
 |---|---|---|
@@ -272,12 +274,11 @@ non-CRUD helper paths also live under `/operations/` (`common-properties`, `weld
 | GET | `.../operations/{kind}/{operationId}` | Gets one operation. **409 if the id exists but is a different kind** (the detail names both types); 404 if it exists in no kind. |
 | — | `.../operations/common-properties`, `.../operations/weld-sizing` | Helper endpoints (not per-kind CRUD). |
 
-No per-operation DELETE exists — only `DELETE .../operations` (all at once).
+Delete one operation with `DELETE .../operations/{operationId}`, the untyped path (§ Operation).
 
-**There is no PUT on the single-operation path either.** All 13 typed `.../operations/{kind}/{id}`
-endpoints expose **GET only**, so `PUT .../operations/pin-grid/{id}` returns **405**. Updates go
-through the collection form `PUT .../operations/{kind}` with the target chosen by the body's `id`
-— the same shape as `PUT .../load-effects`. Round-tripping works for a `userPositions`
+**The typed single-operation paths `.../operations/{kind}/{id}` are GET only**: a PUT there
+(`PUT .../operations/pin-grid/{id}`) or a DELETE is **405**. Updates go through the collection form `PUT .../operations/{kind}` with the target
+chosen by the body's `id` — the same shape as `PUT .../load-effects`. Round-tripping works for a `userPositions`
 grid: GET it, PUT the unmodified body back through the collection form, and the fasteners
 survive; layer grids: `grids.md`.
 

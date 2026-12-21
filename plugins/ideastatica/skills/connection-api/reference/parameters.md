@@ -41,7 +41,7 @@ POST .../parameters
 field, an empty `key` 422 *"A parameter identifier is required."* `parameterType` ∈ `Float` ·
 `Bool` · `Int` · `String` · `Expression`. Bounds are themselves
 expressions (strings), not numbers, set on create; a value outside them warns rather than blocks
-the apply.
+the apply, unless the parameter has *Restricted* validation (§ What a 200 promises).
 
 **Author every parameter as `Expression`** — it reaches every drivable target, including the types
 that cannot be created: every type other than the five above (`Material`, `Css`, `Bolt`, `Weld`,
@@ -68,8 +68,8 @@ The response is the evaluated parameter, so it tells you at once whether the exp
 Bounds and status appear twice — top level and nested — and carry the same values.
 
 **On create, the expression is evaluated before the parameter is stored**, so a bad one is
-refused with 422. **A `PUT` is not refused** — it stores the bad expression and answers 200
-(§*What a 200 promises*):
+refused with 422. **A `PUT` is not refused** — it stores the bad expression and answers 200,
+unless it answers `setToModel: false` (§*What a 200 promises*):
 
 ```
 "1+*2"            422  Expression '1+*2' of parameter 'bad' cannot be evaluated:
@@ -105,7 +105,7 @@ Create takes `key` · `parameterType` · `expression` · `description` · `lower
   that does not convert (*"evaluates to 'abc', which a parameter of value type 'wholeNumber'
   cannot hold"*). An unknown `valueType` value is 400. A PUT in which one entry's value type does
   not fit is 422 and writes nothing; **a PUT whose value does not convert, or does not evaluate,
-  answers 200 and stores it** (§ What a 200 promises).
+  answers 200 and stores it** unless it answers `setToModel: false` (§ What a 200 promises).
 - **`isVisible: false` hides the parameter from the default listing** (§ below); a hidden
   parameter still evaluates, feeds other expressions and drives its links.
 - **`description` is the label in the app's parameter table.** Keep it to a few words — the
@@ -185,6 +185,12 @@ reading COL); both members stay as they were. A `PUT` that makes an existing lin
 reported like any value the property cannot take (§*What a 200 promises*), with that message
 and `(parameter link N)`; the member stays on the value it started from. **Fix or remove that
 link: until then every `PUT` reports it**, whichever parameter it updates.
+
+**One `PUT` settles a chain of parameters that read the model.** A parameter whose expression
+reads a property that another parameter of the same `PUT` drives is evaluated against the model
+that `PUT` produces; the model, `GET .../parameters` and `evaluate-expression` then agree. The
+`PUT` response lists the parameters you sent, the parameters whose expressions read them, and
+every parameter that still fails to evaluate; read the others with `GET`.
 
 ## Discover what can be driven
 
@@ -350,24 +356,25 @@ save+reopen — until a value the property can take is applied.
 **An expression the `PUT` cannot evaluate, or whose value does not convert to the parameter's
 `valueType`, is not refused either — and it is quieter.** 200, the expression is stored, and
 the failure shows only on the parameter's row in `parameters[]`: `validationStatus: "Warning"`
-with the evaluator's error in `parameterValidation.message` (`"Error"` and `setToModel: false`
-on a parameter the application set to *Restricted* validation). **`failedValidations[]` does not
+with the evaluator's error in `parameterValidation.message`. **`failedValidations[]` does not
 list it** — only a linked property that then refuses what it is given adds an entry there.
 `expression` reads back the new text, `value` the last value that evaluated. Every later `PUT`
 re-evaluates it and lists it in `parameters[]` with that status until it evaluates again; a
-`GET` reads the same status. So **check `parameters[].validationStatus` after every `PUT`** — an
+`GET` reads the same status. A parameter the application set to *Restricted* validation is the
+exception: its row reads `"Error"`, `setToModel` is `false` and nothing of the request is stored
+(below). So **check `parameters[].validationStatus` after every `PUT`** — an
 empty `failedValidations[]` does not mean every value took. Two cases are not reported even
 there — the status reads `"Ok"`: on a `boolean` value type a value that is not a boolean (`5`
 and `'abc'` leave `value` at the last boolean, a quoted `'true'` reads back `""` — send `true` or
 `false`), and on `wholeNumber` a fraction (`2.5` is stored as `2`). Compare `value` with what you
 sent.
 
-**Check `setToModel` after every `PUT`.** `false` means nothing in the model changed — not even
-the parameters whose rows read `"Ok"`: a parameter with *Restricted* validation failed (its row
-reads `"Error"`; it is listed in `failedValidations[]` when it is out of its bounds, not when it
-does not evaluate). **Every later `PUT` stays unapplied until that parameter is given a value
-that passes**, while `GET .../parameters` already shows the new expressions with `"Ok"`; the
-first `PUT` that fixes it applies everything that was stored.
+**Check `setToModel` after every `PUT`.** `false` means the request changed nothing: a
+parameter with *Restricted* validation refused its value (its row reads `"Error"`; it is listed
+in `failedValidations[]` when it is out of its bounds, not when it does not evaluate), and every
+parameter of the request, the accepted ones included, keeps the expression it had before. The
+response still lists the values sent, so read the stored ones with `GET`. Send the set again
+without the refused value; the next `PUT` is judged on its own.
 
 **Mind the response SHAPE: the `PUT` takes an array but answers with an OBJECT** —
 `{setToModel, parameters[], failedValidations[]}`. The per-parameter rows are one level down,
@@ -430,7 +437,10 @@ and obvious in the geometry.
 ## `evaluate-expression` — 500 on an undefined name
 
 `POST .../evaluate-expression` takes a bare JSON string and returns the evaluated result as a
-string. It answers **500 for an expression it cannot parse or a parameter name it does not know** — an
+string. **A number comes back at full precision with `.` as the decimal separator**, so every
+answer evaluates back to the same value: an integer has no fraction (`"7"`), a fraction carries
+all its digits (`"0.30000000000000004"`), and a very small or very large value is in E notation
+(`"1E-07"`). It answers **500 for an expression it cannot parse or a parameter name it does not know** — an
 undefined name and a plain syntax error alike:
 
 ```

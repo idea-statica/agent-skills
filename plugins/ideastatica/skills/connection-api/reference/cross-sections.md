@@ -49,9 +49,11 @@ sub-route**; the other responses carry none.
 
 The library POST answers with the id of the entry it created. **Every POST creates a new
 entry** — an identical `mprlName` + `materialName` gives a second section with the same name,
-there is no find-or-create — and there is **no delete** (`DELETE .../cross-sections/{id}` is
+the POST does not find or add — and there is **no delete** (`DELETE .../cross-sections/{id}` is
 405), so duplicates stay for the life of the project. Keep the id the POST returned, or replace
-an existing section in place with the library PUT below.
+an existing section in place with the library PUT below. The POST's `materialName` is the library
+(MPRL) grade name: a grade the project holds is reused, one it does not hold is added to the project, and
+left out the section takes the project's first steel (`io-shapes.md` § POST request body DTOs).
 
 On **v4** the same POST answers an IOM `CrossSectionParameter` (`crossSectionType`,
 `parameters`, `material`, …) carrying the id of the **oldest** section with that `mprlName`;
@@ -68,13 +70,12 @@ The body is the detail GET's `definition` (its `$type` may stay or be left out):
 - **The id stays, so every member using it follows.**
 - **Send both mirror flags** — a flag left out is set to `false`. `mirrorY` flips the outline
   about the section's y axis (its z coordinates change sign), `mirrorZ` about z. `mirrorY` acts on
-  angles and T sections, `mirrorZ` on angles and channels, as in the desktop; on other shapes the
-  flag is stored and echoed but the outline stays the same.
-- **`materialName` must name a steel already in the project**, as `GET .../materials/steel`
-  lists it or as the detail GET stores it (`S 355~<suffix>` for an edited grade). After
-  `change-code` the stored name is still the source steel: set a steel the project now holds
-  (`io-shapes.md` § POST /api/5/projects/{projectId}/change-code). A library-only
-  grade is 422 *"Material 'S 450' was not found among the project's steel materials…"* —
+  angles and T sections, `mirrorZ` on angles and channels, as in the desktop; send `false` for a
+  flag the shape does not use.
+- **`materialName` names a steel of the project as `GET .../materials/steel` lists it**, the
+  name a user gave an edited grade included. The detail GET reports the same name, so a
+  definition read with GET goes back unchanged and keeps its material. A grade the project does
+  not hold is 422 *"Material 'S 450' was not found among the project's steel materials…"* —
   `POST .../materials/steel` it first.
 - **`mprlName` is matched exactly**, case included: *"Cross-section 'IPE999' was not found in
   the MPRL library for design code ECEN. Use GET materials/cross-sections/library to list the
@@ -118,7 +119,7 @@ closed chains, so a hollow section is a ring rather than a disc.
 For calibration, at the template defaults: `SteelTubeShape` → 4 arcs / 0 lines, R = 50.000 mm
 outline and 47.000 mm bore; `RolledRhsPar` → 5 lines + 4 arcs with an outer fillet of exactly
 8.000 mm, which is its `InnRadius` 0.005 + `Thickness` 0.003 — the template has no `R` dimension.
-A circle is 4 arcs, never a polygon.
+A tube is 4 arcs outside and 4 in the bore, a solid `SteelCircle` 2 arcs, never a polygon.
 
 ## The parametric shapes
 
@@ -175,27 +176,38 @@ An unknown dimension name is refused and the message lists the real ones:
      Dimensions: Width (3), Height (4), Lip (5), Thickness (6), InnRadius (7), MirrorZ (8, switch).
 ```
 
-**Every number dimension is range-checked**: lengths, thicknesses and cold-formed radii and lips
-1 mm – 20 m (the `SteelTubeShape` wall `t` from 0.5 mm, the `SteelCircle` diameter `D` from
-6 mm); rolled I/U/L radii, box spacings and the `Distance` of `CF2Co` / `CF2Cpo` 0 or more
-(`RolledRhsPar` `InnRadius` and `BoxTriangle` `wD` from 1 mm). **Angles are in radians**, each within its shape's own range: the flange taper `fTaper`
-(`RolledIPar`, `RolledUPar`) 0 or more and only as steep as the section's height allows (at the
-template defaults about 1.35 rad on `RolledIPar`, 0.23 rad on `RolledUPar`; beyond that 422
-*"Height of cross-section is to small."*, above π/2 *"Flange taper is greater than 90 °."*); `Lip2Angle` (`CFCp`, `CF2Cpo`) 0 to π/2 (90°), both ends
-allowed; the `CFLgen` `Angle` 0 or more and below π (180°); the `SteelCircle` `Alfa` above 0 and
-at most π/4 (45°) — a rounded `0.7854` is above it. These are the only angle dimensions; every
-other number is a length. A value outside is 422 naming the shape and, except for
-`SteelCircle` (*"Incorrect dimension !"*), the limit —
-*"The engine rejected the 'Iw' dimensions: Minimal allowable dimension is … [mm]"*. **The ranges are necessary, not
-sufficient:** the engine also checks dimensions against each other (a lip too short for its
-section, a taper the height cannot take, a tube diameter its wall does not fit) and counts
-(`CFRegPolygon` `Vertices` 3 or more), with messages that name no limit. **An angle's
-limit is stated in degrees** (*"…from 0 to 180 °"*, *"Flange taper is greater than 90 °."*)
-although the value is sent in radians.
+**The service refuses what the desktop section editor refuses** (422). Each number dimension's
+minimum is checked first, with a message naming the dimension (*"The 'Iw' dimensions are refused:
+'fT' must be at least 1 mm, but it is 0 mm."*); the shape's own check runs next and adds maxima and
+relations, with messages that may name no limit:
+
+| dimensions | limit | check | message |
+|---|---|---|---|
+| plate thicknesses, heights and widths of the welded and box shapes; rolled flange and web thicknesses; the angle leg `Th`; cold-formed `Thickness`, `InnRadius`, `FoldRadius`, `Lip2`; `CFSigma` `Height`; the `SteelTubeShape` wall `t`; `RolledRhsPar` / `CFRhs` `InnRadius` | ≥ 1 mm | first | *"… 'fT' must be at least 1 mm, but it is 0 mm."* |
+| `SteelCircle` `D` | ≥ 6 mm | first | as above |
+| rolled radii `R`, `R1`; `fTaper` | ≥ 0 | first | *"… 'R' must not be negative, but it is …"* |
+| `BoxTriangle` `W`, `wD` | more than 0.9 mm | own check | *"Minimal allowable dimension is 0.9999999999999999 [mm]."* |
+| `BoxFl` `wD` | ≤ `fbW − 2 wT` | first | |
+| heights and widths | about 20 m | own check | *"Maximal allowable dimension is 20000 [mm]."* |
+| `CF2Co` / `CF2Cpo` `Distance` | ≥ 0 | own check | |
+| `CFLgen` `Angle` | 0 to 180 ° | own check | *"…from 0 to 180 °"* |
+| `CFRegPolygon` `Vertices` | ≥ 3 | own check | |
+| `SteelCircle` `Alfa` | ≥ 0 | own check | *"The 'SteelCircle' dimensions are refused: Incorrect dimension !"* |
+| `fTaper` on `RolledIPar` | as steep as the height allows (about 1.35 rad at the template defaults) | own check | *"Height of cross-section is to small."* |
+| `fTaper` on `RolledUPar` | as steep as the height allows (about 0.23 rad at the template defaults) | own check | *"Flange bevel radius is greater than … mm."* |
+| a tube wall its diameter fits; a lip the section can take | relation | own check | names no limit |
+
+**Send an `fTaper` below its height limit**: from π/2 up it is accepted and built without a check.
+**Welded and box plate thicknesses have no maximum, and the box spacings (`BoxFl` `wD`, `BoxWeb`
+`fbD`, `BoxDelta` `wD` / `fU`) and `Lip2Angle` (`CFCp`, `CF2Cpo`) have no lower limit**: such a
+section is stored and built, so check the dimensions you send against the section you mean.
+`SteelCircle` `Alfa` is a discretisation setting the desktop does not offer, and it does not change
+the outline: leave it at the template value. **Angles are in radians** — `fTaper`, `Lip2Angle`,
+the `CFLgen` `Angle` and the `SteelCircle` `Alfa` are the only angle dimensions, every other number
+is a length — while an angle's limit is stated in degrees (*"…from 0 to 180 °"*).
 
 `PUT .../parametric/{cssId}` takes the same body. Replaying a definition read from
-`GET .../{cssId}` verbatim returns byte-identical geometry (after `change-code`, set its
-`materialName` first - above).
+`GET .../{cssId}` verbatim returns byte-identical geometry.
 
 ## The three definition kinds
 

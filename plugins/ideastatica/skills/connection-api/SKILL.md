@@ -64,7 +64,7 @@ CRUD** (13 kinds).
 
 ## Service version
 
-> This skill applies to **service 26.1.2.3948** (as `GET /api/5/clients/idea-service-version`
+> This skill applies to **service 26.1.3.2562** (as `GET /api/5/clients/idea-service-version`
 > reports it).
 >
 > **This skill documents `/api/5`, the current version.** v4 is deprecated but still served; it
@@ -83,27 +83,28 @@ CRUD** (13 kinds).
 | added-member placement | the host's direction and roll can move a `rib`, `doubler` or `widener` to another side of the host or turn it; read every `onMember` / `onPlate` added member back from IOM — `members.md` § Added members |
 | typed operations availability | all 13 kinds available |
 | `steelEdition` (code edition) | readable AND writable on project and connection; only `ecen`/`american`/`canada` have editions; LRFD vs ASD changes the results — `io-shapes.md` § `ConProjectData` |
-| project settings | a project created with `POST /projects` or saved by the desktop carries the full set, and every key takes its GET value back — `io-shapes.md` § Settings |
+| project settings | a project created with `POST /projects` or saved by the desktop carries the full set, and every key takes its GET value back; a changed library pick must name a library item of the setting's kind (422) — `io-shapes.md` § Settings |
 | detailed result rows | every per-element row (`CheckResPlate`, `Weld`, `Bolt`, `Anchor`, `ConcreteBlock`) carries `loadCaseId` — `io-shapes.md` § ConnectionCheckRes |
-| design-code conversion | any project converts to any other listed code, unless an operation uses a pin (422), an anchor grid has a type the target does not offer (422), or the project holds a reinforcement or headed-stud material (422 on `change-code`); `ecen` is never a target; `PUT /projects/{projectId}` refuses a different `countryCode` with 422 and points to `change-code` — `io-shapes.md` § Conversion, § PUT /api/5/projects/{projectId} |
-| cross-section writes | `PUT .../cross-sections/library/{cssId}` replaces a library section in place, members follow — `cross-sections.md` |
+| design-code conversion | any project converts to any other listed code but `ecen`; a pin in use, an anchor type the target does not offer, anchors made of a headed-stud grade or reinforcement, and prestressing steel block it (422); `PUT /projects/{projectId}` refuses a different `countryCode` (422) — `io-shapes.md` § Conversion, § PUT /api/5/projects/{projectId} |
+| cross-section writes | `PUT .../cross-sections/library/{cssId}` replaces a library section in place, members follow; a parametric dimension is refused where the desktop section editor refuses it — `cross-sections.md` |
 | plate on a concrete block | a wrong `concreteBlockIndex`, a block of a later operation or a surface outside 1..6 is 422 listing what is valid — `plates.md` § `concreteBlock` |
 | foundation blocks | `blockType` and `existingBlockOperationId` sit inside `foundationBlock`; an anchor grid requires `foundationBlock` — `grids.md` § anchor-grid specifics; a contact grid without it is a plate-to-plate contact — `grids.md` § "contact-grid / contact / pin-grid" |
 | member placement | a `position` with `definedBy: "none"`, or without `definedBy`, is refused with 422, and so is an out-of-range member enum — `members.md` |
+| member writes and analysis type | POST and PUT members take `isBearing` and `active` and check `crossSectionId`; a `stiffness` / `horizontalTying` connection needs an active, ended bearing member; a switch to `horizontalTying` adds `LE-HT1` — `members.md` § Member-level fields, `io-shapes.md` § PUT /api/5/projects/{projectId}/connections/{connectionId} |
 | stitched (intermittent) welds | accepted on the `weld` operation only; elsewhere an `intermittent` weld block is 422 unless its `type` is `noWeld` — `welds.md` § Stitched welds |
 | required request properties | a body without a required property is 400 naming it — typed operations: `operations.md` § Rules that hold for every typed operation; parameter create: `parameters.md`; `apply-template`: `io-shapes.md` § Template; parametric cross-section `shapeType`: `cross-sections.md`; load-effect loadings (`memberId`, `position`): `io-shapes.md` § LoadEffect |
-| typed operation ids | a PUT or POST whose `id` holds an operation of another kind is 409; a POST with an `id` of the same kind replaces that operation — `operations.md` § Rules that hold for every typed operation |
+| typed operation ids | a PUT or POST whose `id` holds an operation of another kind is 409; a POST with an `id` of the same kind replaces that operation; `DELETE .../operations/{operationId}` deletes one operation (409 while something needs it; a bolt, anchor or pin grid is switched off with `active: false` instead) — `operations.md` § Rules that hold for every typed operation, `io-shapes.md` § DELETE /api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId} |
 | anchor types, anchor materials and pins per design code | `threadedRod` and `washerPlate` everywhere; `hookedAnchor`, `headedStud`, `reinforcement` and their materials on `ecen` / `american` only; `generalAnchor` and pins on `ecen` only; anything else is 422 — `grids.md` § anchor-grid: choosing the anchor type; libraries and pins: `endpoints.md` § Material |
-| weld requests | a `weld` operation with no first edge index, an index below 1, no second index on `edgeToEdge`, or `size: 0` on a fillet or `pjp`, is 422; an index past the candidates, a weld that duplicates another, a doubler with `doubleFillet` and a weld or contact that builds nothing come back with an issue — `welds.md` § Edge indexes, § Weld typology, § Contacts, § Failure fingerprints |
+| weld requests | a `weld` operation with no first edge index (a bare `{memberId}` first operand needs none), an index below 1 (`[0]` alone welds a plate to a member along every edge), no second index on `edgeToEdge`, or `size: 0` on a fillet or `pjp`, is 422; an index past the candidates, a weld that duplicates another, a doubler with `doubleFillet` and a weld or contact that builds nothing come back with an issue — `welds.md` § Edge indexes, § Weld typology, § Contacts, § Failure fingerprints |
 | `export-iom` welds (IOM 3.3.6) | a weld's line is `<Geometry>` (one `<Line>` per segment), its stitches `<Intermittent>`; `?version=3.3.5` writes one `Start`/`End` pair instead — `io-shapes.md` § export-iom-connection-data, `WeldData` |
 | reading stored results | six `GET` routes (`.../results`, `.../rawresults`, each also per load effect) read the last calculation without solving; a connection with no stored results answers empty (`GET .../results` adds `warnNotCalculated`); an interrupted calculation leaves no results — `endpoints.md` § Reading stored results |
-| load effects | `isPercentage: true` takes and gives fractions of the plastic resistance (`mx` in N·m), stored as forces; POST and PUT answer the whole stored load effect; adding, re-connecting or deleting a member keeps its loadings in step — `io-shapes.md` § LoadEffect |
+| load effects | `isPercentage: true` takes and gives fractions of the plastic resistance (`mx` in N·m), stored as forces; POST and PUT answer the whole stored load effect; a `memberId` the connection does not hold is 422; adding, re-connecting or deleting a member keeps its loadings in step — `io-shapes.md` § LoadEffect |
 | IOM import | an imported weld keeps its welding material, also next to a steel of the same name; a round trip keeps a weld's type, stitch length and gap and a fillet's size; a new foundation block is at least 2 · embedment depth + 2 · base-plate thickness high; a non-Eurocode container with pins is 422 — `io-shapes.md` § POST /api/5/projects/import-iom-file |
 | `export-iom` of a foundation block | `<Length>` / `<Width>` are the plan size along the host plate's local x / y, `<Height>` and `<Depth>` the block's height — `grids.md` § anchor-grid specifics |
 | GET → PUT round-trip of operations | an unmodified typed GET re-creates the operation (layer `rows`, catalog ids, an added member's host, `shearLug` and a plate-to-plate contact-grid included); a grid driven by parameters is changed through its parameters — `operations.md` § Rules that hold for every typed operation; the plate editor's edits survive too — `plates.md` |
 | fastener grid layers | two lists, `topLayers` and `leftLayers`, with both sides as signed groups — `grids.md` § Orthogonal layers |
 | per-template routes | v5 addresses each applied template instance by its int `templateId` (an unknown one is 404), v4 by the library GUID except `GET .../templates/{id}`, which takes the int on both — `io-shapes.md` § Template |
-| stored results and reports | a write inside one connection empties that connection's stored results, a write to shared project data (materials, cross-sections, connection names, project, settings) empties every connection's — a refused one too (404, or a 422 from the model; a 422 for a missing field keeps them) — and so does a parameter that changes a project cross-section; a report reuses a `calculate` of the active load effects made after the last edit — `io-shapes.md` § POST /api/5/projects/{projectId}/connections/results, `endpoints.md` § Report |
+| stored results and reports | a write inside one connection empties its stored results; a cross-section PUT (also a library one refused for anything but a missing field), a connection rename, a project or settings PUT, or a parameter that changes a project cross-section empties every connection's; catalogue POSTs keep them in every connection, and creating, copying or deleting a connection keeps the others'; a report reuses a `calculate` of the active load effects made after the last write that emptied the connection's results — `io-shapes.md` § POST /api/5/projects/{projectId}/connections/results, `endpoints.md` § Report |
 
 These are the version-sensitive areas. If `GET /api/5/clients/idea-service-version` reports an
 older service than the one above, check these rows against it before relying on them.
@@ -116,7 +117,8 @@ older service than the one above, check these rows against it before relying on 
   or guess (`diagnostics.md` § Nothing answers at the base URL). Never restart or stop a
   service the user started. A service holds a license seat while it runs, so if you started
   it yourself, which you do only with the user's consent, stop it when the work is done.
-- Stateful and per-client: a project lives in service memory until `close`/disconnect.
+- Stateful and per-client: a project lives in service memory until `close` or until the service
+  stops (there is no disconnect call).
 - **Multi-project, with per-client project lists**: one ClientId can hold several open
   projects (`GET /api/5/projects` lists its own), and a second ClientId sees `[]` plus **404**
   on the first client's project id, `close` included (`io-shapes.md` § GET
@@ -201,8 +203,9 @@ codes and what happens to edits made in the window: `reference/live-view.md`.
 3. **HTTP 200 ≠ success.** POST/PUT of operations return
    `{operation, issues[], addedWithoutIssues}` — check the wrapper. Invalid operations
    are still ADDED and persist through `/download`.
-   - 422, nothing stored: a member, material or bolt-assembly id that does not exist; a `weld`
-     with no edge index, or size 0 on a fillet or `pjp` (`welds.md`).
+   - 422, nothing stored: a member, operation, material or bolt-assembly id that does not exist;
+     a `weld` with a missing or invalid edge index, or size 0 on a fillet or `pjp` (`welds.md`
+     § Edge indexes).
    - 200 + `addedWithoutIssues: false` + the cause: a zero-area plate, no pairable weld edge,
      edges meeting only at a corner, parts too far apart.
    - 200 + `addedWithoutIssues: true` and nothing built: a grid sent with an empty
@@ -243,29 +246,32 @@ codes and what happens to edits made in the window: `reference/live-view.md`.
    group, and compare their BOUNDING BOXES — that shows a flange split in two with the gap
    where the tool passed. A component count alone does not (an uncut member already reads as
    one component per wall). `cuts.md` has the worked example.
-   **`export-iom-connection-data` is content-negotiated**: the default (no `Accept`, or
-   `*/*`, or `application/json`) is **JSON** with camelCase names (`connectionPoint`,
-   `beams[]`, `anchorGrids[]`); sending `Accept: application/xml` returns the same data as
-   XML with PascalCase element names (`<ConnectionData>`, `AnchorGrid`, `AnchoringLength`).
-   Pick one and set `Accept` explicitly rather than relying on your HTTP library's default.
+   **`export-iom-connection-data` is content-negotiated**: `Accept: application/json` or `*/*`
+   gives **JSON** with camelCase names (`connectionPoint`, `beams[]`, `anchorGrids[]`);
+   `Accept: application/xml` returns the same data as XML with PascalCase element names
+   (`<ConnectionData>`, `AnchorGrid`, `AnchoringLength`), and so does a request with **no
+   `Accept` header at all**. Set `Accept` explicitly on every request.
 5. **Units are SI everywhere on input**: metres (weld `size: 0.005` = 5 mm), radians,
    newtons. Output: `/calculate` + `/results` pre-scale (MPa, percent);
    `rawresults-text` stays SI (Pa, m, 0..1 ratios) — see `reference/raw-results.md`.
 6. **`calculate`/`results` body = bare JSON array of ints** (`[1]`, `[1,2]`) — never a
    single int or an object.
 7. **Operation ORDER matters** — an operation cannot reference a later one ("Some
-   required member is not specified correctly"). No reorder, **no per-operation DELETE**;
-   `DELETE .../operations` wipes ALL operations, the applied templates AND the connection's parameters.
+   required member is not specified correctly"). No reorder: delete top-down with
+   `DELETE .../operations/{operationId}` and POST again — a chain without bolt, anchor or pin
+   grids, which are switched off instead (`operations.md` § Rules that hold for every typed
+   operation). `DELETE .../operations` wipes ALL operations, the applied templates AND the
+   connection's parameters.
 8. **Send ids that came from a live GET/POST.** A catalog id
    that does not exist in the project is **refused with 422**, naming the id and the
    `GET .../materials/...` route that lists the valid ones: `materialId: 999` →
    *"Steel material with id 999 was not found in the project."*, `boltAssemblyId: 999` →
    *"Bolt assembly with id 999 was not found in the project."* Omitting the field, or
    sending `0`, is the documented fallback and still succeeds — except a `headedStud` /
-   `reinforcement` anchor grid on `american`, which needs its material id (501 without it,
-   `grids.md`). On a member PUT, take
-   `crossSectionId` from `GET .../materials/cross-sections`: that PUT stores the id unchecked
-   (`members.md`).
+   `reinforcement` anchor grid on `american`, which needs its material id or a material of that
+   type in the project (501 otherwise, `grids.md`). A member's `crossSectionId` is checked the same way on POST and PUT
+   (*"Cross-section with id '999' does not exist in the project…"*), and
+   nothing is written.
    A dangling **object** reference behaves differently, because only the engine can judge it:
    a `plateId` that resolves to nothing comes back 200 with `addedWithoutIssues: false` and
    *"Some required member is not specified correctly."* — so read the flag and the issues,
@@ -299,17 +305,21 @@ codes and what happens to edits made in the window: `reference/live-view.md`.
 
 ```
 GET/POST/PUT .../connections/{connId}/operations/{kind}      GET .../operations/{kind}/{operationId}
+DELETE .../connections/{connId}/operations/{operationId}     (one operation; a bolt, anchor or pin grid: switch it off)
 ```
 
 `{kind}` ∈ `weld` `cut` `plate-cut` `bolt-grid` `anchor-grid` `pin-grid` `contact`
 `contact-grid` `negative-member` `negative-plate` `stiffening-member` `stiffening-plate`
-`work-plane`. PUT targets by body `id` (404 if absent). **An `id` holding an operation of another
+`work-plane`. PUT targets by body `id`: no `id` → 422, an `id` the connection does not hold →
+404. **An `id` holding an operation of another
 kind → 409** on the GET by id, the PUT and a POST, naming both types (*"Operation 1 exists but is
 of type 'StiffeningPlateOperation', not 'BoltGridOperation'."*) — retrying won't help; fix the
 route, or drop the `id` from a POST. The id rules: `reference/operations.md` § Rules that hold
 for every typed operation.
 Desktop-authored composite assemblies (a base-plate or end-plate assembly, …) are invisible
-to typed GETs and read-only — compose equivalents from primitives instead. DTO tables,
+to typed GETs and read-only: compose equivalents from primitives instead, and delete the
+composite with `DELETE .../operations/{operationId}` once nothing needs it (`io-shapes.md`
+§ DELETE /api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId}). DTO tables,
 shared building blocks and wire gotchas: `reference/operations.md`.
 
 **After you open an existing project, and before you change its operations,** run
@@ -318,8 +328,9 @@ shared building blocks and wire gotchas: `reference/operations.md`.
 `GET .../operations` returns and no typed GET does. When `readOnlyCount` is above 0, tell the
 user once, in your own words from its `message`, which operations the API can only read, and
 offer the ways forward: design parameters, if the project defines some for them; the same design
-rebuilt from basic operations, which replaces the composite operation; or a change in the desktop
-application. Never PUT or POST at their ids (409).
+rebuilt from basic operations, which replaces the composite operation (delete it with
+`DELETE .../operations/{operationId}`); or a change in the desktop application. Never PUT or POST
+at their ids (409).
 
 ## Reference routing
 
@@ -357,13 +368,16 @@ Keyed on the question you actually have, not on how the docs are organized.
 - **Cross-section**: `POST .../projects/{projectId}/materials/cross-sections`
   `{"mprlName": "HEB200", "materialName": "S 355"}` — the field is **`mprlName`, not `name`**;
   the path is PROJECT-SCOPED (unscoped `/api/5/materials/cross-sections` → 404). Note the SPACE
-  in "S 355" (material names: below). Wrong mprlName → 422 *"Cross section ... was not found"*.
+  in "S 355" (material names: below); `materialName` here is the library grade name, added to the
+  project when it holds none. Wrong mprlName → 422 *"Cross section ... was not found"*.
   **There is NO reuse — every POST adds an entry, even an exactly identical one**, and there is
   no `DELETE` on this route (405), so duplicates accumulate permanently. Keep the `id` the POST
   answers (`{id, name, definition}`), or change an existing section in place with
   `PUT .../cross-sections/library/{cssId}` — `reference/cross-sections.md`.
-  **The other material POSTs (pin aside) answer the id of the OLDEST entry with that name**
-  while adding a new one — take their ids from the list (`io-shapes.md` § Material).
+  **Material and bolt-assembly POSTs find or add**: a name the project holds as an unchanged
+  library entry answers that entry; any other name adds the library entry and answers it. Pin and
+  cross-section POSTs add an entry every time. Keep the id the POST answers (`io-shapes.md`
+  § Material).
   Spellings that resolve: `HEB200`, `IPE200`, `UPE200`, `U200`, `L100X50X8`,
   `CHS273.0/12.5` (format `CHS<D>/<t>`), `W12X30` (AISC). **Lookup is exact — case and spaces
   count**: `ipe300` and `CHS 273.0/12.5` are 422, as are a bolt assembly `m16 8.8` and a material
@@ -376,7 +390,7 @@ Keyed on the question you actually have, not on how the docs are organized.
   `GET /api/5/…/materials/cross-sections/{cssId}/geometry` — **not on v4** (404 there); see `reference/cross-sections.md`.
 - **Cross-section from dimensions** (no library name) — **not on v4** (404 there):
   `GET .../parametric/shapes/{shapeType}` returns a template that already is the POST body; set
-  `materialName`, edit the `value`s in `dimensions[]`, and
+  `materialName` (a steel the project holds, as `GET .../materials/steel` lists it), edit the `value`s in `dimensions[]`, and
   `POST /api/5/projects/{projectId}/materials/cross-sections/parametric` it. Values go in
   `dimensions[].value` only — anything else (e.g. a `parameters` list) is ignored with 200. The
   response carries no outline; read `GET .../{cssId}/geometry`. `reference/cross-sections.md`.
@@ -393,8 +407,9 @@ Keyed on the question you actually have, not on how the docs are organized.
   resolves; `s 355`, `S355` and `S 355 ` are 422). Copy the name from
   `.../materials/{type}/library`.
 - **Member**: `POST .../connections/{id}/members`, body ConMember. First member added
-  becomes the bearing member. Honored on add: `name`, `crossSectionId`, `isContinuous`,
-  `connectedBy` (`"begin"`/`"end"` lowercase), `mirrorY/Z`, `model`, `position`
+  becomes the bearing member; `isBearing: true` on a later POST moves the flag to the new member.
+  Honored on add: `name`, `crossSectionId`, `isContinuous`,
+  `connectedBy` (`"begin"`/`"end"` lowercase), `mirrorY/Z`, `isBearing`, `active`, `model`, `position`
   (radians + metres), `stiffnessAnalysis` only together with `position` or `model`. Geometry change = read member, mutate, `PUT .../members` (full
   object, `id` selects target). Details: `reference/members.md`.
 - **Copy is a DEEP copy** (`POST .../connections/{id}/copy`, no body) — inherits ALL
@@ -417,7 +432,10 @@ Keyed on the question you actually have, not on how the docs are organized.
 - **Errors**: the ProblemDetails shape, always `application/problem+json`
   (`reference/schemas.md` § Errors). 401 = ClientId; 404 = project closed, another
   client's project, or an unknown id; 409 = an id of another kind (a typed operation, a library or
-  parametric cross-section), or a `calculate-async` while a job runs; 422 = validation; 400 with an
+  parametric cross-section), an operation DELETE refused because something still needs it or
+  it is imported, as every bolt, anchor or pin grid created over the API is (`io-shapes.md` § DELETE
+  /api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId}), or a
+  `calculate-async` while a job runs; 422 = validation; 400 with an
   `errors` map = model binding — ignore the extra entry named after the body parameter (`request` on
   typed operations; `newMemberData`, `crossSection`, `connectionIds` elsewhere), the
   real cause is the OTHER key.

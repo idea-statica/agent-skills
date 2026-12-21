@@ -106,7 +106,7 @@ v1–v3 routes answer some failures as 400 with a bare JSON string `"Request fai
 | 401 | `ClientId` header missing, misspelled, not a GUID, or an unknown id (SKILL.md rule 1) |
 | 400 | Model binding: a malformed body or a missing required property — the `errors` map names it |
 | 404 | Project / connection not found (or project not open in this client session) |
-| 409 | An operation id of another kind; a typed cross-section PUT on a section of the other kind (library vs parametric); a `calculate-async` while a job runs (`endpoints.md` § Calculation) |
+| 409 | An operation id of another kind; an operation DELETE refused because something needs the operation or it is imported, as every bolt, anchor or pin grid created over the API is (`io-shapes.md` § DELETE /api/5/projects/{projectId}/connections/{connectionId}/operations/{operationId}); a typed cross-section PUT on a section of the other kind (library vs parametric); a `calculate-async` while a job runs (`endpoints.md` § Calculation) |
 | 405 | Method not allowed on the route |
 | 415 | Unsupported media type |
 | 422 | Validation failed |
@@ -150,13 +150,16 @@ flag instead, together with `stress_Strain`, `capacity_Design` or `fireRestance`
 Two traps:
 - **`capacityLoadLevels` is NOT "Joint design resistance"** despite how it reads. It is a
   separate mode that the desktop UI does not even offer.
-- **`capacity_Design` and `horizontalTying` calculate a load effect of their own**, which the
-  desktop adds when the analysis type is switched there (`LE-MC1`, `LE-HT`). Switching over REST
-  adds none, and the API has no field that marks a load effect as one: the run returns 200 with
-  `passed: false` and *"There are no loads on members"*. Switch such a connection in the
-  desktop, then open the saved project over REST. `GET .../load-effects` lists the dedicated load
-  effects next to the ordinary ones, with nothing that marks them, and a `loadEffectIds` subset
-  of ordinary load effects does not apply: the run solves the dedicated ones.
+- **`capacity_Design` and `horizontalTying` calculate a dedicated load effect.** `capacity_Design`
+  needs `LE-MC1`, which the desktop adds when the analysis type is switched there: switch such a
+  connection in the desktop, then open the saved project over REST. A REST switch adds none, the
+  API has no field that marks a load effect as dedicated, and the run returns 200 with
+  `passed: false` and *"There are no loads on members"* — the same answer as a connection with no
+  loads at all. A switch to `horizontalTying` adds `LE-HT1` (`io-shapes.md` § PUT
+  /api/5/projects/{projectId}/connections/{connectionId}). `GET .../load-effects` lists the
+  dedicated load effects next to the ordinary ones, with nothing that marks them, and a
+  `loadEffectIds` subset of ordinary load effects does not apply: the run solves the dedicated
+  ones.
 
 To read the joint's load factor, use `total_Design` and read `totalCapacity` from
 `rawresults-text` — see `reference/raw-results.md`.

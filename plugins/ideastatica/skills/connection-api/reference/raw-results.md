@@ -121,7 +121,7 @@ plain text `Results for connection {id} failed: …` — check for that sentence
 > `GET .../rawresults/load-effects/{loadEffectId}` after one calculation of all of them (way 1
 > below), or read `forcesAllLoadCases` (below).
 - **Per-LE FORCES ARE available via `forcesAllLoadCases`** (on bolts, anchors and pins —
-  **not on welds**; in a fatigue analysis it read `null` on every bolt and anchor row, the
+  **not on welds**; in a fatigue analysis it is `null` on every bolt and anchor row, the
   regular `bolts` / `boltsAnchor` rows too):
   a dict **keyed by load-effect id** → force array with layout `[n, qy, qz]` in N (axial,
   shear-y, shear-z; a pin's `n` is always 0). The keys are **JSON strings** (like every
@@ -349,14 +349,9 @@ member or angle does not transfer to another, even with the same section.
   `appliedLoadPercentage` breakdown.
 - `capacity_Design`, `horizontalTying`: these analysis types use their own dedicated load
   effects and **ignore the regular ones** — `analysis` has one entry per active *dedicated* LE,
-  and the envelope over them behaves the same as the four types above.
-  **The dedicated LEs are not created for you.** Switching `analysisType` on a connection that
-  has only ordinary load effects adds nothing (the LE list is unchanged) and the calculation
-  comes back `passed: false` with the *"There are no loads on members"* Analysis row — the same
-  answer as a connection with no loads at all. The desktop adds the dedicated load effect when
-  the analysis type is switched there; the API has no field that marks a load effect as one.
-  Open a project whose connection was switched in the desktop; otherwise the calculation has
-  nothing to solve. See `schemas.md` § ConAnalysisTypeEnum.
+  and the envelope over them behaves the same as the four types above. `capacity_Design` needs
+  the dedicated load effect the desktop adds; a switch to `horizontalTying` adds `LE-HT1` with
+  zero loadings, so load it before you calculate — `schemas.md` § ConAnalysisTypeEnum.
 - `fatigues`: **2** entries, the reference (`name:"Reference"`) and the one load effect it is
   compared with (`name` = that load effect's name); see the fatigue section below.
 

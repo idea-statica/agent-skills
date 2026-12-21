@@ -559,16 +559,17 @@ as `upperSide` or `lowerSide`. A part type the member lacks is **X** (`members.m
 
 | field | POST | PUT | values | default |
 |---|---|---|---|---|
-| `crossSectionId` | Y — unknown id → X | Y — not checked (`members.md`) | catalog id | the project's first cross-section |
-| `isContinuous` | Y | Y — send it on every PUT | bool | `false`, on POST and on PUT |
+| `crossSectionId` | Y — unknown id → X | Y — unknown id → X | catalog id | the project's first cross-section |
+| `isContinuous` | Y — `true` on the bearing member of a `stiffness` / `horizontalTying` connection → X | Y — send it on every PUT; X as on POST | bool | `false`, on POST and on PUT |
 | `connectedBy` | Y — non-continuous only; F → `begin` when continuous | ← | `begin`, `end` | `begin` |
 | `mirrorY`, `mirrorZ` | Y | Y | bool | `false` |
-| `isBearing` | F — the first member added | F — move it with `PUT .../members/{memberId}/set-bearing-member` | bool | — |
-| `active` | F | F | bool | true |
+| `isBearing` | Y — F on the first member added | Y — send it on every PUT; `false` on the bearing member → X | bool | `false` |
+| `active` | Y — `false` on a member that would be bearing → X | Y — send it on every PUT; `false` on a member that would be bearing → X | bool | `true` |
 | `stiffnessAnalysis.theoreticalLengthY` | Y only together with a `position` or `model` block, otherwise dropped | Y — either alone | — | `6` m |
 | `stiffnessAnalysis.theoreticalLengthZ` | Y only together with a `position` or `model` block, otherwise dropped | Y — either alone | — | `6` m |
 
-`stiffnessAnalysis` is reported back only on a stiffness-analysis connection: `members.md`.
+`stiffnessAnalysis` is reported back only on a stiffness-analysis connection; the bearing and
+`active` rules: `members.md` § Member-level fields.
 
 ---
 

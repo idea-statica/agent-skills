@@ -4,6 +4,32 @@ All notable changes to the `ideastatica` plugin. Versions follow
 [Semantic Versioning](https://semver.org/); see `MAINTAINING.md` at the repository root for
 what each part of the version means here.
 
+## 1.3.0 - 2026-12-21
+
+- `connection-api` covers the Connection REST API service 26.1.3 (`/api/5`).
+- `connection-api`: deleting one operation. The agent removes a single operation and deletes
+  from the top down when other operations refer to it; the service names what still needs an
+  operation it refuses to delete. A bolt, anchor or pin grid made over the API is switched off
+  instead.
+- `connection-api`: materials. Adding a material or bolt assembly the project already holds
+  answers that entry instead of adding a second one, and adding to the project's catalogue keeps
+  the calculation results.
+- `connection-api`: members. The agent sets which member is bearing and which members are
+  switched off, and keeps the rules for a stiffness or horizontal-tying analysis, which also
+  adds its own load effect. A member update with a cross-section the project does not hold is
+  refused.
+- `connection-api`: creating, copying or deleting a connection keeps the results of the other
+  connections; a load effect naming a member the connection does not have is refused.
+- `connection-api`: project settings that pick a library item are checked, and a settings
+  update is applied whole or not at all; a cross-section built from dimensions follows the
+  limits of the desktop section editor; a design-code conversion explains which anchors stop it.
+- `connection-api`: the grip length and the shear plane of a bolt grid are read from the
+  connection-data export directly.
+- `connection-api`: corrections. The connection-data export answers XML when the request names
+  no format, so the agent asks for JSON; a cut by a plate trims or dissects depending on the
+  cutting method; plate placement, cross-section outlines and parameter updates are described as
+  the service builds them.
+
 ## 1.2.0 - 2026-12-10
 
 - `connection-api` covers the Connection REST API service 26.1.2 (`/api/5`).

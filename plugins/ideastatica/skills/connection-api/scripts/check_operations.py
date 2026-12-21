@@ -12,8 +12,8 @@ cannot see it).
 
 An operation counts as read-only when the plain list GET .../operations returns it but none of
 the typed GETs .../operations/{kind} does. The API cannot change such an operation. A typed PUT
-or POST at its id answers 409, and only DELETE .../operations removes it, together with every
-other operation, the applied templates and the parameters.
+or POST at its id answers 409. DELETE .../operations/{operationId} removes it when nothing
+else needs it (reference/io-shapes.md, DELETE .../operations/{operationId}).
 
 Prints one JSON object. "readOnlyCount" is the number of such operations, and "message" is a
 sentence for the user. Exit codes: 0 done (also when operations were found), 1 error.
@@ -98,7 +98,7 @@ def read_only_operations(api: Api, project_id: str) -> dict:
         parts = [f"{c['name']}: " + ", ".join(f"{o['name']} ({o['operationType']})" for o in c["readOnly"])
                  for c in result if c["readOnly"]]
         message = ("Created in the desktop application, these operations can only be read through the API, not "
-                   "changed: " + "; ".join(parts) + ".")
+                   "changed: " + "; ".join(parts) + ". Each can be deleted once no other operation needs it.")
     else:
         message = "Every operation can be read and changed through the API."
     if missing_kinds:

@@ -25,10 +25,9 @@ model in the window (unsaved, or saved into the preview copy) and nothing was re
 view is not on (never started, stopped, or still starting); 6 the file was sent but the window did
 not confirm the open; 7 (check) the window's state was taken over: open the file it names.
 
-How it works: `IdeaConnection.exe -cmd:automation-<id> -grpcPort:<port> user-mode 0` makes the
-application a gRPC server on localhost (contract: IdeaStatiCa.Plugin in
-github.com/idea-statica/ideastatica-public). The helper calls its automation methods
-(OpenProjectAsync, GetIsEdited, SaveCurrentItemAsync, Shutdown) by reflection, the channel IDEA StatiCa Checkbot uses.
+How it works: the helper starts IDEA StatiCa Connection in an automation mode and drives it over
+the gRPC channel of the public IdeaStatiCa.Plugin (github.com/idea-statica/ideastatica-public).
+The calls it makes are not a documented API: a later version can change them.
 The application cannot patch an open model, so every update reopens the file.
 """
 

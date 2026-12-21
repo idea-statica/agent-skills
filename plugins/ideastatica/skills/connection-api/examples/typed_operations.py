@@ -31,7 +31,9 @@ and the operations, in model order (an operation can only reference an earlier o
 Rules demonstrated (reference/operations.md):
   - POST/PUT .../operations/{kind} answer {operation, issues, addedWithoutIssues} with
     HTTP 200 for an operation the engine cannot build - read the wrapper every time. Such an
-    operation is still stored; there is no per-operation DELETE.
+    operation is still stored: correct it with a PUT, or remove it with
+    DELETE .../operations/{operationId} (a bolt, anchor or pin grid: switch it off with
+    "active": false).
   - PUT .../operations/{kind} replaces the operation whose id is in the body. Send it to the
     route of that operation's own kind, built from its typed GET.
   - Which member wall faces where, and which face a stiffener landed on, is read back from
@@ -110,13 +112,9 @@ class Session:
 
 
 def catalog_id(api, project, kind, name):
-    """Add a catalog entry by its library name and return its id.
-
-    A material POST answers the id of the OLDEST entry of that name, so the id of the entry
-    just added is taken from the list. (A cross-section POST answers its new entry directly.)
-    """
-    api.post(f"{project}/materials/{kind}", {"mprlName": name})
-    return max(e["id"] for e in api.get(f"{project}/materials/{kind}") if e["name"] == name)
+    """Find or add a catalog entry by its library name; return the id of the entry the
+    material or bolt-assembly POST found or added."""
+    return api.post(f"{project}/materials/{kind}", {"mprlName": name})["id"]
 
 
 def walls(api, conn, member_name):

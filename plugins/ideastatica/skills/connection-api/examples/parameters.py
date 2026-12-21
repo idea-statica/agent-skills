@@ -148,7 +148,7 @@ class ConnectionApi:
         # type fits the property, not that the model changed, so read the model back.
         resp = self.session.get(
             f"{self.base}/projects/{project_id}/connections/{connection_id}"
-            f"/export-iom-connection-data")
+            f"/export-iom-connection-data", headers={"Accept": "application/json"})
         resp.raise_for_status()
         return resp.json()
 

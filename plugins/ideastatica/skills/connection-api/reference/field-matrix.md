@@ -560,7 +560,7 @@ as `upperSide` or `lowerSide`. A part type the member lacks is **X** (`members.m
 | field | POST | PUT | values | default |
 |---|---|---|---|---|
 | `crossSectionId` | Y — unknown id → X | Y — unknown id → X | catalog id | the project's first cross-section |
-| `isContinuous` | Y — `true` on the bearing member of a `stiffness` / `horizontalTying` connection → X | Y — send it on every PUT; X as on POST | bool | `false`, on POST and on PUT |
+| `isContinuous` | Y — `true` on the bearing member of a `stiffness` / `horizontalTying` connection → X | Y — send it on every PUT; `true` in a PUT that makes the member bearing on such a connection → X | bool | `false`, on POST and on PUT |
 | `connectedBy` | Y — non-continuous only; F → `begin` when continuous | ← | `begin`, `end` | `begin` |
 | `mirrorY`, `mirrorZ` | Y | Y | bool | `false` |
 | `isBearing` | Y — F on the first member added | Y — send it on every PUT; `false` on the bearing member → X | bool | `false` |

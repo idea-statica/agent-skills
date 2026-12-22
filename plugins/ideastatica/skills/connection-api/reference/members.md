@@ -306,7 +306,9 @@ application, not a property of any one operation or field.
   continuous member bearing is 422 (*"…a continuous member cannot be analysed…"*) on
   `set-bearing-member` and on POST and PUT members. On such a connection add an ended member
   first; to change an existing one, send `isContinuous: false` with `isBearing: true` in one PUT,
-  or pick an ended member. Switching a connection to one of these types moves
+  or pick an ended member. Send `isContinuous: false` for the analysed member on every later
+  PUT as well: the service checks it only when a member becomes bearing, and a `stiffness`
+  calculation needs the analysed member ended. Switching a connection to one of these types moves
   the flag for you (`io-shapes.md` § PUT /api/5/projects/{projectId}/connections/{connectionId}).
 - `active: false` switches a member off: it is left out of the model (the IOM export does not
   list it), and its loadings are kept but hidden from every

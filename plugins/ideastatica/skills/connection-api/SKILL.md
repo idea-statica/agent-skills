@@ -369,7 +369,8 @@ Keyed on the question you actually have, not on how the docs are organized.
   `{"mprlName": "HEB200", "materialName": "S 355"}` — the field is **`mprlName`, not `name`**;
   the path is PROJECT-SCOPED (unscoped `/api/5/materials/cross-sections` → 404). Note the SPACE
   in "S 355" (material names: below); `materialName` here is the library grade name, added to the
-  project when it holds none. Wrong mprlName → 422 *"Cross section ... was not found"*.
+  project when it holds none; in a project with renamed or edited steels set the steel with the
+  library PUT (`cross-sections.md`). Wrong mprlName → 422 *"Cross section ... was not found"*.
   **There is NO reuse — every POST adds an entry, even an exactly identical one**, and there is
   no `DELETE` on this route (405), so duplicates accumulate permanently. Keep the `id` the POST
   answers (`{id, name, definition}`), or change an existing section in place with

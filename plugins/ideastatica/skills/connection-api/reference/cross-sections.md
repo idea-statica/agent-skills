@@ -55,6 +55,12 @@ an existing section in place with the library PUT below. The POST's `materialNam
 (MPRL) grade name: a grade the project holds is reused, one it does not hold is added to the project, and
 left out the section takes the project's first steel (`io-shapes.md` § POST request body DTOs).
 
+**In a project with renamed or edited steels, set the section's steel with the library PUT:** POST
+without `materialName`, then PUT the same `mprlName` with the steel's name from
+`GET .../materials/steel`. The POST matches the library grade a project steel was made from, so
+there `S 355` can select an edited steel of another strength; the PUT and the parametric POST match
+the name in the project. Add a steel the project does not hold with `POST .../materials/steel` first.
+
 On **v4** the same POST answers an IOM `CrossSectionParameter` (`crossSectionType`,
 `parameters`, `material`, …) carrying the id of the **oldest** section with that `mprlName`;
 take the id from the list there, matching name **and** material.

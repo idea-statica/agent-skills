@@ -30,7 +30,7 @@ files in `C:\Temp\ideastatica-test`.
 
 > Is the IDEA StatiCa Connection REST API service running? Tell me its version.
 
-Claude answers with the service version, for example `26.1.3.2562`.
+Claude answers with the service version, for example `26.1.3.2723`.
 
 ### 2. Build and calculate a connection
 
